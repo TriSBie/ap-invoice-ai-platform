@@ -1,0 +1,193 @@
+import logging
+
+from finance_ai_lab.core.exceptions import ConflictError
+from finance_ai_lab.core.security import ActorContext
+from finance_ai_lab.modules.erp_integration.client import (
+    ErpClient,
+    ErpPostResult,
+    SimulatedErpClient,
+)
+from finance_ai_lab.modules.erp_integration.repository import (
+    ErpOutboxRepository,
+    ErpOutboxRow,
+)
+from finance_ai_lab.modules.erp_integration.schemas import (
+    DispatchBatchResultDTO,
+    DispatchItemResultDTO,
+    OutboxRetryResponse,
+    OutboxStatus,
+    ReconciliationReportDTO,
+)
+
+logger = logging.getLogger("finance_ai_lab.erp_integration")
+
+
+def compute_backoff_seconds(
+    attempts: int,
+    base_seconds: int = 30,
+    max_seconds: int = 3600,
+) -> int:
+    """Exponential retry backoff capped at max_seconds: base * 2^(max(0, attempts - 1))."""
+    delay = base_seconds * (2 ** max(0, attempts - 1))
+    return int(min(delay, max_seconds))
+
+
+class ErpIntegrationService:
+    """Pure domain orchestration for ERP outbox dispatch, retry, and reconciliation.
+
+    CRITICAL ARCHITECTURE:
+    - Step 1: Claim eligible rows in a short atomic DB transaction (SKIP LOCKED).
+    - Step 2: Invoke external ERP/SAP HTTP/client calls strictly OUTSIDE any DB transaction
+      so slow network I/O never holds PostgreSQL row locks or exhausts pool connections.
+    - Step 3: Commit SENT (+ invoice POSTED_TO_ERP + audit log) or FAILED (+ backoff)
+      in a separate short atomic DB transaction per item.
+    """
+
+    def __init__(
+        self,
+        repo: ErpOutboxRepository,
+        erp_client: ErpClient | None = None,
+        max_attempts: int = 5,
+    ) -> None:
+        self._repo = repo
+        self._erp_client: ErpClient = erp_client or SimulatedErpClient()
+        self._max_attempts = max_attempts
+
+    def dispatch_pending_batch(
+        self,
+        *,
+        limit: int = 20,
+        actor: ActorContext,
+        request_id: str | None = None,
+    ) -> DispatchBatchResultDTO:
+        # Short atomic DB transaction ends as soon as claim_pending_batch returns.
+        claimed_rows = self._repo.claim_pending_batch(
+            limit=limit,
+            max_attempts=self._max_attempts,
+        )
+
+        results: list[DispatchItemResultDTO] = []
+        sent_count = 0
+        failed_count = 0
+
+        for row in claimed_rows:
+            outbound_payload = dict(row.payload)
+            outbound_payload.setdefault("invoice_id", row.aggregate_id)
+
+            # Outbound ERP call happens strictly outside any open DB transaction.
+            try:
+                post_result = self._erp_client.post_invoice(
+                    idempotency_key=row.idempotency_key,
+                    payload=outbound_payload,
+                )
+            except Exception as exc:
+                post_result = ErpPostResult(
+                    success=False,
+                    error=f"Unexpected ERP client error: {type(exc).__name__}: {exc}",
+                )
+
+            if post_result.success and post_result.external_ref:
+                try:
+                    updated = self._repo.mark_sent_and_post_invoice(
+                        outbox_id=row.id,
+                        invoice_id=row.aggregate_id,
+                        external_erp_ref=post_result.external_ref,
+                        actor_id=actor.actor_id,
+                        actor_role=actor.role.value,
+                        request_id=request_id,
+                        expected_attempts=row.attempts,
+                    )
+                except ConflictError as exc:
+                    if exc.code == "OUTBOX_LEASE_LOST":
+                        logger.warning(
+                            "Skipping stale SENT update outbox_id=%s attempts=%s: %s",
+                            row.id,
+                            row.attempts,
+                            exc.message,
+                        )
+                        continue
+                    raise
+                sent_count += 1
+                results.append(
+                    DispatchItemResultDTO(
+                        outbox_id=updated.id,
+                        invoice_id=updated.aggregate_id,
+                        status=OutboxStatus(updated.status),
+                        external_erp_ref=updated.external_erp_ref,
+                        error=None,
+                        attempts=updated.attempts,
+                    )
+                )
+            else:
+                error_msg = post_result.error or "ERP posting failed without error details"
+                backoff = compute_backoff_seconds(row.attempts)
+                try:
+                    updated = self._repo.mark_failed_with_backoff(
+                        outbox_id=row.id,
+                        error_message=error_msg,
+                        backoff_seconds=backoff,
+                        expected_attempts=row.attempts,
+                    )
+                except ConflictError as exc:
+                    if exc.code == "OUTBOX_LEASE_LOST":
+                        logger.warning(
+                            "Skipping stale FAILED update outbox_id=%s attempts=%s: %s",
+                            row.id,
+                            row.attempts,
+                            exc.message,
+                        )
+                        continue
+                    raise
+                failed_count += 1
+                results.append(
+                    DispatchItemResultDTO(
+                        outbox_id=updated.id,
+                        invoice_id=updated.aggregate_id,
+                        status=OutboxStatus(updated.status),
+                        external_erp_ref=None,
+                        error=updated.last_error,
+                        attempts=updated.attempts,
+                    )
+                )
+
+        return DispatchBatchResultDTO(
+            claimed=len(claimed_rows),
+            sent=sent_count,
+            failed=failed_count,
+            results=results,
+        )
+
+    def retry_failed_item(self, outbox_id: int) -> OutboxRetryResponse:
+        updated = self._repo.reset_for_manual_retry(outbox_id)
+        return OutboxRetryResponse(
+            outbox_id=updated.id,
+            status=OutboxStatus(updated.status),
+            attempts=updated.attempts,
+        )
+
+    def list_outbox(
+        self,
+        *,
+        status_filter: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[ErpOutboxRow]:
+        return self._repo.list_outbox(
+            status_filter=status_filter,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_reconciliation_report(self) -> ReconciliationReportDTO:
+        summary = self._repo.get_reconciliation_summary()
+        in_sync = summary.outbox_failed == 0 and len(summary.orphaned_approved_invoice_ids) == 0
+        return ReconciliationReportDTO(
+            approved_invoices=summary.approved_invoices,
+            posted_invoices=summary.posted_invoices,
+            outbox_pending=summary.outbox_pending,
+            outbox_processing=summary.outbox_processing,
+            outbox_sent=summary.outbox_sent,
+            outbox_failed=summary.outbox_failed,
+            orphaned_approved_invoice_ids=list(summary.orphaned_approved_invoice_ids),
+            in_sync=in_sync,
+        )

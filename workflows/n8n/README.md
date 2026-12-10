@@ -1,0 +1,112 @@
+# Runbook tích hợp n8n — PEB AP Invoice Pipeline
+
+Thư mục này lưu 2 workflow n8n chuẩn GitOps (không hardcode API key hay webhook secret):
+
+1. `ap-invoice-intake.workflow.json` (`PEB AP Invoice Intake -> FastAPI AI -> Alert`):
+   - `Webhook Intake` (`POST /webhook/ap-invoice-intake`) nhận file multipart field `file`.
+   - `FastAPI AI Extract & Auto-Submit` gọi `POST http://host.docker.internal:8000/api/v1/ai-extraction/invoices?auto_submit=true` kèm header `X-API-Key: {{$env.FINANCE_N8N_API_KEY}}`, retry 3 lần (`waitBetweenTries: 2000ms`, `timeout: 30000ms`).
+   - `Route by Extraction & Math Status` phân 3 nhánh:
+     - **Nhánh 1 (`SUBMITTED` + `AUTO_VALIDATED`)**: báo `info` cho Ops/Finance, sẵn sàng Checker duyệt tại `/hitl`.
+     - **Nhánh 2 (`SUBMITTED` + `NEEDS_FINANCE_REVIEW`)**: báo `warning` kèm sai lệch toán học/VAT để Kế toán AP kiểm tra tại `/hitl`.
+     - **Nhánh 3 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp, lỗi schema hoặc file hỏng để nhập tay.
+   - Các node Alert đều bật `continueOnFail: true` để việc thiếu `OPS_ALERT_WEBHOOK_URL` không làm gãy luồng tiếp nhận.
+   - `Respond to Webhook` trả JSON gọn: `{ok, extraction_id, status, linked_invoice_id, deduplicated}`.
+2. `ap-invoice-error-handler.workflow.json` (`PEB AP Invoice Error Handler`):
+   - `Error Trigger` -> `Format Incident` -> `Send Incident Alert` gửi tên workflow, node lỗi, thông điệp lỗi và `execution_id` / `execution_url` tới `$env.OPS_ALERT_WEBHOOK_URL`.
+
+---
+
+## 1. Cấu hình biến môi trường trong `n8n-lab`
+
+Mở file `.env` của thư mục `n8n` (ví dụ `n8n-lab/.env`) và bổ sung 2 biến sau (khớp `N8N_API_KEY` trong `finance-ai-lab/.env`):
+
+```dotenv
+# Phải trùng khớp giá trị N8N_API_KEY trong finance-ai-lab/.env (>= 32 ký tự)
+FINANCE_N8N_API_KEY=<paste-same-value-as-N8N_API_KEY>
+
+# Webhook nhận cảnh báo Ops/Finance (Discord / Slack / Telegram proxy / webhook.site)
+# Có thể để trống khi test local vì các node Alert bật continueOnFail=true
+OPS_ALERT_WEBHOOK_URL=https://webhook.site/<your-test-id>
+
+# Cho phép biểu thức $env.* trong n8n nếu instance đang bật chặn đọc env mặc định
+N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+```
+
+Khởi động lại container n8n để nạp `.env` mới:
+
+```powershell
+cd <path-to-n8n-dir>
+docker compose up -d --force-recreate
+```
+
+> Lưu ý: Để container n8n gọi được FastAPI đang chạy trên Windows host qua `host.docker.internal:8000`, hãy bật FastAPI lắng nghe trên `0.0.0.0:8000`:
+> ```powershell
+> cd finance-ai-lab
+> .\.venv\Scripts\uvicorn.exe --factory finance_ai_lab.main:create_app --host 0.0.0.0 --port 8000
+> ```
+
+---
+
+## 2. Import 2 workflow vào n8n (`http://localhost:5678`)
+
+1. Truy cập `http://localhost:5678`.
+2. Chọn **Workflows -> Add Workflow -> Menu (`...`) -> Import from File**:
+   - Import trước `ap-invoice-error-handler.workflow.json` và bấm **Save**.
+   - Import tiếp `ap-invoice-intake.workflow.json`.
+3. Trong `PEB AP Invoice Intake -> FastAPI AI -> Alert`, mở **Settings -> Error Workflow**, chọn **PEB AP Invoice Error Handler**, bấm **Save** rồi bật **Active** (Production webhook `/webhook/ap-invoice-intake`).
+
+---
+
+## 3. Kiểm thử End-to-End (Windows PowerShell)
+
+Chạy từ thư mục gốc `finance-ai-lab`:
+
+### 3.1. Happy path (`SUBMITTED` + `AUTO_VALIDATED`)
+
+```powershell
+curl.exe -sS -X POST `
+  -F "file=@evals/golden_invoices/01_peb_usd_po_matched.txt;type=text/plain" `
+  http://localhost:5678/webhook/ap-invoice-intake
+```
+
+Kết quả mong đợi: `ok: true`, `status: "SUBMITTED"`, `linked_invoice_id` khác `null`, `deduplicated: false`.
+
+### 3.2. Kiểm thử chống trùng SHA-256 (`deduplicated: true`)
+
+Gửi lại **đúng file trên** lần thứ 2:
+
+```powershell
+curl.exe -sS -X POST `
+  -F "file=@evals/golden_invoices/01_peb_usd_po_matched.txt;type=text/plain" `
+  http://localhost:5678/webhook/ap-invoice-intake
+```
+
+Kết quả mong đợi: trả cùng `extraction_id` và `linked_invoice_id`, `deduplicated: true`, không tốn thêm LLM token và không tạo trùng hóa đơn.
+
+### 3.3. Nhánh lệch toán học (`NEEDS_FINANCE_REVIEW`)
+
+```powershell
+curl.exe -sS -X POST `
+  -F "file=@evals/golden_invoices/04_math_mismatch_vat_error.txt;type=text/plain" `
+  http://localhost:5678/webhook/ap-invoice-intake
+```
+
+Kết quả mong đợi: đi vào nhánh **Notify Ops / Finance (Needs Review)** với `severity: "warning"` và dẫn link `http://127.0.0.1:8000/hitl`.
+
+### 3.4. Nhánh fallback `MANUAL_ENTRY` (ảnh mờ / confidence thấp)
+
+```powershell
+curl.exe -sS -X POST `
+  -F "file=@evals/golden_invoices/05_blurry_scan_low_confidence.txt;type=text/plain" `
+  http://localhost:5678/webhook/ap-invoice-intake
+```
+
+Kết quả mong đợi: `ok: false`, `status: "MANUAL_ENTRY"`, `linked_invoice_id: null`, đi vào nhánh **Notify Ops / Finance (Manual Entry)** (`severity: "high"`), hệ thống không lỗi 500.
+
+---
+
+## 4. Xử lý sự cố thường gặp
+
+- **`401 Unauthorized` từ FastAPI**: kiểm tra `FINANCE_N8N_API_KEY` trong `n8n-lab\.env` đã khớp 100% `N8N_API_KEY` trong `finance-ai-lab\.env` và đã `--force-recreate` container n8n.
+- **`ECONNREFUSED host.docker.internal:8000`**: FastAPI đang bind `127.0.0.1` thay vì `0.0.0.0`, hoặc chưa chạy.
+- **Test nhanh không bật Active**: đổi URL sang `/webhook-test/ap-invoice-intake` sau khi bấm **Listen for test event** trong editor n8n.

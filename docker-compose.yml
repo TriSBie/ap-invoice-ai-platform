@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: finance-ai-lab-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: finance_ai_lab
+      POSTGRES_USER: finance_app
+      POSTGRES_PASSWORD: finance_dev_password
+    ports:
+      - "5439:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finance_app -d finance_ai_lab"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: .
+    container_name: finance-ai-lab-migrate
+    restart: "no"
+    profiles:
+      - full
+    command: ["python", "scripts/migrate.py"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://finance_app:finance_dev_password@postgres:5432/finance_ai_lab
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    container_name: finance-ai-lab-api
+    restart: unless-stopped
+    profiles:
+      - full
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://finance_app:finance_dev_password@postgres:5432/finance_ai_lab
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  erp-worker:
+    build: .
+    container_name: finance-ai-lab-erp-worker
+    restart: unless-stopped
+    profiles:
+      - full
+    command: ["python", "-m", "finance_ai_lab.modules.erp_integration.worker", "--interval", "10"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://finance_app:finance_dev_password@postgres:5432/finance_ai_lab
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pg_data:

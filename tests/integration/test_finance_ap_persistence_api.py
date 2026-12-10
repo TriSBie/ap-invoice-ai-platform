@@ -1,0 +1,284 @@
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from finance_ai_lab.core.config import Settings
+from finance_ai_lab.core.db import Database
+from finance_ai_lab.main import create_app
+
+TEST_DSN = "postgresql://finance_app:finance_dev_password@127.0.0.1:5439/finance_ai_lab"
+N8N_KEY = "test-n8n-api-key-minimum-32-characters-long"
+PORTAL_KEY = "test-portal-api-key-minimum-32-characters-long"
+
+
+@pytest.fixture
+def db_client() -> Iterator[TestClient]:
+    probe = Database(TEST_DSN)
+    try:
+        probe.open()
+        probe.close()
+    except Exception as exc:
+        pytest.skip(f"Local Postgres container not reachable: {exc}")
+
+    settings = Settings(
+        _env_file=None,
+        n8n_api_key=SecretStr(N8N_KEY),
+        portal_api_key=SecretStr(PORTAL_KEY),
+        database_url=TEST_DSN,
+    )
+    app = create_app(settings=settings)
+    with TestClient(app) as tc:
+        try:
+            yield tc
+        finally:
+            db = Database(TEST_DSN)
+            db.open()
+            with db.transaction() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM erp_outbox
+                    WHERE aggregate_id IN (
+                        SELECT id FROM invoices WHERE invoice_no LIKE 'INV-API-TEST-%'
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    DELETE FROM approval_logs
+                    WHERE invoice_id IN (
+                        SELECT id FROM invoices WHERE invoice_no LIKE 'INV-API-TEST-%'
+                    )
+                    """
+                )
+                conn.execute("DELETE FROM invoices WHERE invoice_no LIKE 'INV-API-TEST-%'")
+            db.close()
+
+
+def _headers(api_key: str, actor_id: str, role: str, idem_key: str | None = None) -> dict[str, str]:
+    h = {
+        "X-API-Key": api_key,
+        "X-Actor-Id": actor_id,
+        "X-Actor-Role": role,
+    }
+    if idem_key:
+        h["Idempotency-Key"] = idem_key
+    return h
+
+
+def _usd_po1_payload(suffix: str, **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "invoice_no": f"INV-API-TEST-{suffix}",
+        "vendor_tax_code": "0301234567",
+        "po_number": "PO-PEB-2026-001",
+        "currency": "USD",
+        "exchange_rate": "25450",
+        "discount_amount": "0.00",
+        "vat_rate": "0.08",
+        "declared_subtotal": "1000.00",
+        "declared_vat": "80.00",
+        "declared_total": "1080.00",
+        "line_items": [
+            {"description": "Steel Plate H-Beam", "quantity": "2", "unit_price": "350.00"},
+            {"description": "Anchor Bolts Set", "quantity": "10", "unit_price": "30.00"},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_submit_3way_matched_invoice_and_idempotency_replay(db_client: TestClient) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    idem = f"idem-create-{suffix}"
+    payload = _usd_po1_payload(suffix)
+
+    res1 = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem),
+        json=payload,
+    )
+    assert res1.status_code == 201
+    inv = res1.json()
+    assert inv["match_status"] == "MATCHED"
+    assert inv["status"] == "AUTO_VALIDATED"
+    assert inv["version"] == 1
+
+    # Replay with exact same key & payload returns 200 + replay header
+    res2 = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem),
+        json=payload,
+    )
+    assert res2.status_code == 200
+    assert res2.headers.get("X-Idempotency-Replayed") == "true"
+    assert res2.json()["id"] == inv["id"]
+
+    # Same key with tampered payload -> 409 IDEMPOTENCY_PAYLOAD_MISMATCH
+    res3 = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem),
+        json=_usd_po1_payload(suffix, declared_total="1090.00"),
+    )
+    assert res3.status_code == 409
+    assert res3.json()["error"]["code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+
+def test_partial_grn_triggers_three_way_mismatch(db_client: TestClient) -> None:
+    """PO-PEB-2026-002 ordered 50M VND (100 qty), but GRN only received 30M VND (60 qty)."""
+    suffix = uuid.uuid4().hex[:8]
+    payload = {
+        "invoice_no": f"INV-API-TEST-{suffix}",
+        "vendor_tax_code": "0309876543001",  # normalized to 0309876543-001
+        "po_number": "PO-PEB-2026-002",
+        "currency": "VND",
+        "discount_amount": "0",
+        "vat_rate": "0.08",
+        "declared_subtotal": "50000000",
+        "declared_vat": "4000000",
+        "declared_total": "54000000",
+        "line_items": [{"description": "Anchor Bolts", "quantity": "100", "unit_price": "500000"}],
+    }
+    res = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(N8N_KEY, "ignored", "CHECKER", idem_key=f"idem-grn-{suffix}"),
+        json=payload,
+    )
+    assert res.status_code == 201
+    data = res.json()
+    assert data["created_by"] == "svc-n8n"
+    assert data["match_status"] == "MISMATCH"
+    assert data["status"] == "NEEDS_FINANCE_REVIEW"
+    assert any("GRN received" in msg for msg in data["discrepancies"])
+
+
+def test_cancelled_po_flags_mismatch(db_client: TestClient) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    payload = {
+        "invoice_no": f"INV-API-TEST-{suffix}",
+        "vendor_tax_code": "0105556667",
+        "po_number": "PO-PEB-2026-003",
+        "currency": "VND",
+        "discount_amount": "0",
+        "vat_rate": "0.08",
+        "declared_subtotal": "10000000",
+        "declared_vat": "800000",
+        "declared_total": "10800000",
+        "line_items": [{"description": "Coating", "quantity": "10", "unit_price": "1000000"}],
+    }
+    res = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-cancel-{suffix}"),
+        json=payload,
+    )
+    assert res.status_code == 201
+    data = res.json()
+    assert data["match_status"] == "MISMATCH"
+    assert any("CANCELLED" in msg for msg in data["discrepancies"])
+
+
+def test_approval_lifecycle_sod_optimistic_lock_immutability_and_outbox(
+    db_client: TestClient,
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    create_res = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-fin-maker", "MAKER", idem_key=f"idem-life-{suffix}"),
+        json=_usd_po1_payload(suffix),
+    )
+    assert create_res.status_code == 201
+    inv_id = create_res.json()["id"]
+
+    # 1. N8N key cannot approve -> 403 FORBIDDEN_ROLE
+    r_n8n = db_client.post(
+        f"/api/v1/finance-ap/invoices/{inv_id}/approve",
+        headers=_headers(N8N_KEY, "u-checker-02", "CHECKER"),
+        json={"expected_version": 1},
+    )
+    assert r_n8n.status_code == 403
+    assert r_n8n.json()["error"]["code"] == "FORBIDDEN_ROLE"
+
+    # 2. Same creator acting as CHECKER -> 403 SOD_VIOLATION (loaded from DB created_by!)
+    r_sod = db_client.post(
+        f"/api/v1/finance-ap/invoices/{inv_id}/approve",
+        headers=_headers(PORTAL_KEY, "U-FIN-MAKER", "CHECKER"),
+        json={"expected_version": 1},
+    )
+    assert r_sod.status_code == 403
+    assert r_sod.json()["error"]["code"] == "SOD_VIOLATION"
+
+    # 3. Stale version -> 409 INVOICE_VERSION_CONFLICT
+    r_stale = db_client.post(
+        f"/api/v1/finance-ap/invoices/{inv_id}/approve",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+        json={"expected_version": 99},
+    )
+    assert r_stale.status_code == 409
+    assert r_stale.json()["error"]["code"] == "INVOICE_VERSION_CONFLICT"
+
+    # 4. Valid CHECKER approval -> 200 APPROVED, version=2, audit log + ERP outbox created
+    r_ok = db_client.post(
+        f"/api/v1/finance-ap/invoices/{inv_id}/approve",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+        json={"expected_version": 1, "note": "Verified against GRN-2026-001"},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "APPROVED"
+    assert r_ok.json()["version"] == 2
+
+    # 5. Approved invoice is immutable -> cannot reject (409 INVALID_INVOICE_STATE)
+    r_rej = db_client.post(
+        f"/api/v1/finance-ap/invoices/{inv_id}/reject",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+        json={"expected_version": 2, "reason": "Trying to mutate approved invoice"},
+    )
+    assert r_rej.status_code == 409
+    assert r_rej.json()["error"]["code"] == "INVALID_INVOICE_STATE"
+
+    # 6. Detail endpoint returns audit trail & ERP outbox contains pending posting event
+    detail = db_client.get(
+        f"/api/v1/finance-ap/invoices/{inv_id}",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+    )
+    assert detail.status_code == 200
+    assert [a["action"] for a in detail.json()["approval_logs"]] == ["APPROVED", "SUBMITTED"]
+
+    outbox = db_client.get(
+        "/api/v1/finance-ap/erp-outbox",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+    )
+    assert outbox.status_code == 200
+    matching = [o for o in outbox.json() if o["aggregate_id"] == inv_id]
+    assert len(matching) == 1
+    assert matching[0]["status"] == "PENDING"
+
+
+def test_base_total_vnd_overflow_returns_422_before_db(db_client: TestClient) -> None:
+    """Huge USD * huge exchange_rate exceeding NUMERIC(18,2) must return 422 cleanly, not 500."""
+    suffix = uuid.uuid4().hex[:8]
+    payload = _usd_po1_payload(
+        suffix,
+        po_number=None,
+        exchange_rate="999999999999.000000",
+        declared_subtotal="1000000.00",
+        declared_vat="80000.00",
+        declared_total="1080000.00",
+        line_items=[{"description": "Mega", "quantity": "1000", "unit_price": "1000.00"}],
+    )
+    res = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-ovf-{suffix}"),
+        json=payload,
+    )
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "AMOUNT_EXCEEDS_LEDGER_LIMIT"
+
+
+def test_db_endpoint_without_database_url_returns_503(
+    client: TestClient, maker_headers: dict[str, str]
+) -> None:
+    res = client.get("/api/v1/finance-ap/invoices", headers=maker_headers)
+    assert res.status_code == 503
+    assert res.json()["error"]["code"] == "DATABASE_NOT_CONFIGURED"

@@ -1,0 +1,332 @@
+{
+  "name": "PEB AP Invoice Intake -> FastAPI AI -> Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ap-invoice-intake",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": "file"
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        360
+      ],
+      "webhookId": "ap-invoice-intake"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/api/v1/ai-extraction/invoices?auto_submit=true",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{$env.FINANCE_N8N_API_KEY}}"
+            },
+            {
+              "name": "X-Request-ID",
+              "value": "={{'n8n-' + $execution.id}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "FastAPI AI Extract & Auto-Submit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        360
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-submitted-auto",
+                    "leftValue": "={{$json.status}}",
+                    "rightValue": "SUBMITTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-math-auto",
+                    "leftValue": "={{$json.linked_invoice_status ?? $json.math_preview?.suggested_status}}",
+                    "rightValue": "AUTO_VALIDATED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SUBMITTED_AUTO_VALIDATED"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-submitted-review",
+                    "leftValue": "={{$json.status}}",
+                    "rightValue": "SUBMITTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-math-review",
+                    "leftValue": "={{$json.linked_invoice_status ?? $json.math_preview?.suggested_status}}",
+                    "rightValue": "NEEDS_FINANCE_REVIEW",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SUBMITTED_NEEDS_FINANCE_REVIEW"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": true,
+          "fallbackOutputName": "MANUAL_ENTRY"
+        }
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Route by Extraction & Math Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        820,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ severity: 'info', event: 'AP_INVOICE_AUTO_VALIDATED', message: 'Hóa đơn AP đã trích xuất & đối chiếu 3-Way Match hợp lệ (AUTO_VALIDATED), sẵn sàng Checker duyệt trên HITL.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'AUTO_VALIDATED', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Notify Ops / Finance (Auto Validated)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        180
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ severity: 'warning', event: 'AP_INVOICE_NEEDS_FINANCE_REVIEW', message: 'Cảnh báo lệch toán học / VAT / 3-Way Match PO-GRN (NEEDS_FINANCE_REVIEW) — Kế toán AP cần soát xét trên HITL trước khi duyệt.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'NEEDS_FINANCE_REVIEW', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: ($json.validation_errors ?? []).concat($json.linked_invoice_discrepancies ?? [], $json.math_preview?.discrepancies ?? []), hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Notify Ops / Finance (Needs Review)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        360
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ severity: 'high', event: 'AP_INVOICE_MANUAL_ENTRY', message: 'AI không đạt ngưỡng tin cậy hoặc lỗi schema (MANUAL_ENTRY) — cần nhập liệu thủ công tại HITL.', status: $json.status ?? 'MANUAL_ENTRY', math_status: $json.math_preview?.suggested_status ?? null, extraction_id: $json.id ?? null, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256 ?? null, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Notify Ops / Finance (Manual Entry)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        540
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: $('FastAPI AI Extract & Auto-Submit').item.json.status !== 'MANUAL_ENTRY', extraction_id: $('FastAPI AI Extract & Auto-Submit').item.json.id ?? null, status: $('FastAPI AI Extract & Auto-Submit').item.json.status ?? 'MANUAL_ENTRY', linked_invoice_id: $('FastAPI AI Extract & Auto-Submit').item.json.linked_invoice_id ?? null, linked_invoice_status: $('FastAPI AI Extract & Auto-Submit').item.json.linked_invoice_status ?? null, deduplicated: Boolean($('FastAPI AI Extract & Auto-Submit').item.json.deduplicated) }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1420,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Intake": {
+      "main": [
+        [
+          {
+            "node": "FastAPI AI Extract & Auto-Submit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FastAPI AI Extract & Auto-Submit": {
+      "main": [
+        [
+          {
+            "node": "Route by Extraction & Math Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Extraction & Math Status": {
+      "main": [
+        [
+          {
+            "node": "Notify Ops / Finance (Auto Validated)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Ops / Finance (Needs Review)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Ops / Finance (Manual Entry)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Ops / Finance (Auto Validated)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Ops / Finance (Needs Review)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Ops / Finance (Manual Entry)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "PEB AP Invoice Error Handler"
+  },
+  "versionId": "c1a9f1d0-4b8e-4c6a-9a11-000000000001",
+  "tags": [
+    {
+      "name": "finance-ap"
+    },
+    {
+      "name": "peb-ai-lab"
+    }
+  ]
+}

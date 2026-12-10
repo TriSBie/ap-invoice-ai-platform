@@ -1,0 +1,11 @@
+# Golden Case 02: VND branch MST (13 digits normalized to 10-3) + pre-tax discount
+INVOICE_NO: INV-EVAL-VND-002
+MST: 0301234567001
+PO_NUMBER: PO-PEB-2026-002
+CURRENCY: VND
+DISCOUNT: 100,000
+VAT_RATE: 0.08
+SUBTOTAL: 1,000,000
+VAT: 72,000
+TOTAL: 972,000
+ITEM: Epoxy Anti-Corrosion Primer Coat | 5 | 200,000

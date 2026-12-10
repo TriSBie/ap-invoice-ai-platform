@@ -1,0 +1,143 @@
+{
+  "name": "PEB AP Invoice Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e1e2e3e4-0001-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "err-severity",
+              "name": "severity",
+              "value": "critical",
+              "type": "string"
+            },
+            {
+              "id": "err-workflow-name",
+              "name": "workflow_name",
+              "value": "={{$json.workflow?.name ?? 'unknown'}}",
+              "type": "string"
+            },
+            {
+              "id": "err-failed-node",
+              "name": "failed_node",
+              "value": "={{$json.execution?.lastNodeExecuted ?? 'unknown'}}",
+              "type": "string"
+            },
+            {
+              "id": "err-message",
+              "name": "error_message",
+              "value": "={{$json.execution?.error?.message ?? 'Unhandled n8n workflow error'}}",
+              "type": "string"
+            },
+            {
+              "id": "err-execution-id",
+              "name": "execution_id",
+              "value": "={{$json.execution?.id ?? 'unknown'}}",
+              "type": "string"
+            },
+            {
+              "id": "err-execution-url",
+              "name": "execution_url",
+              "value": "={{$json.execution?.url ?? ''}}",
+              "type": "string"
+            },
+            {
+              "id": "err-hitl-url",
+              "name": "hitl_url",
+              "value": "http://127.0.0.1:8000/hitl",
+              "type": "string"
+            },
+            {
+              "id": "err-timestamp",
+              "name": "occurred_at",
+              "value": "={{$now.toISO()}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e1e2e3e4-0002-4000-8000-000000000002",
+      "name": "Format Incident",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        520,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ severity: $json.severity, event: 'N8N_WORKFLOW_INCIDENT', message: 'Sự cố pipeline AP Invoice trên n8n — cần Ops kiểm tra ngay.', workflow_name: $json.workflow_name, failed_node: $json.failed_node, error_message: $json.error_message, execution_id: $json.execution_id, execution_url: $json.execution_url, hitl_url: $json.hitl_url, occurred_at: $json.occurred_at }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e1e2e3e4-0003-4000-8000-000000000003",
+      "name": "Send Incident Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        820,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Incident": {
+      "main": [
+        [
+          {
+            "node": "Send Incident Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "versionId": "c1a9f1d0-4b8e-4c6a-9a11-000000000002",
+  "tags": [
+    {
+      "name": "finance-ap"
+    },
+    {
+      "name": "error-handler"
+    }
+  ]
+}

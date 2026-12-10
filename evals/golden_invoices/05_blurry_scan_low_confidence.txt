@@ -1,0 +1,9 @@
+# Golden Case 05: Blurry fax/scan with unreadable tax code and total
+INVOICE_NO: INV-BLUR-005
+VENDOR_TAX_CODE: ???
+CURRENCY: VND
+SUBTOTAL: 4,500,000
+VAT: ???
+TOTAL: UNREADABLE
+CONFIDENCE: 0.320
+ITEM: Steel Welding Rods E7018 | 10 | 450,000
