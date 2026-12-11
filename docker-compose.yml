@@ -42,6 +42,11 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://finance_app:finance_dev_password@postgres:5432/finance_ai_lab
+      # AI gateway (9router) chạy trên host: 127.0.0.1 trong container là loopback
+      # của chính container nên phải gọi qua host.docker.internal. Model "Claude"
+      # là alias gateway đang trả 200 (các model ag/* đang 403/404 ở upstream).
+      AI_BASE_URL: http://host.docker.internal:20128/v1
+      AI_MODEL_NAME: Claude
     ports:
       - "8000:8000"
     depends_on:
@@ -57,6 +62,14 @@ services:
     profiles:
       - full
     command: ["python", "-m", "finance_ai_lab.modules.erp_integration.worker", "--interval", "10"]
+    healthcheck:
+      # HEALTHCHECK trong Dockerfile chờ HTTP /health (dành cho api); worker
+      # không mở cổng HTTP nên chỉ kiểm tra tiến trình PID 1 còn sống.
+      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     env_file:
       - .env
     environment:

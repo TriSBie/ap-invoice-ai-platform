@@ -6,9 +6,7 @@
         "httpMethod": "POST",
         "path": "ap-invoice-intake",
         "responseMode": "responseNode",
-        "options": {
-          "binaryPropertyName": "file"
-        }
+        "options": {}
       },
       "id": "a1b2c3d4-0001-4000-8000-000000000001",
       "name": "Webhook Intake",
