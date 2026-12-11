@@ -4,14 +4,13 @@ from decimal import Decimal
 
 import pytest
 
+from db_support import TEST_DSN
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.exceptions import ConflictError, ForbiddenActionError
 from finance_ai_lab.modules.finance_ap.repository import (
     CreateInvoiceData,
     PostgresInvoiceRepository,
 )
-
-TEST_DSN = "postgresql://finance_app:finance_dev_password@127.0.0.1:5439/finance_ai_lab"
 
 
 @pytest.fixture

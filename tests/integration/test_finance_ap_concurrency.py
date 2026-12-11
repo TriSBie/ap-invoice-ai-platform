@@ -12,13 +12,13 @@ from collections.abc import Iterator
 
 import pytest
 
+from db_support import TEST_DSN
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.security import ActorContext, ActorRole
 from finance_ai_lab.modules.finance_ap.repository import PostgresInvoiceRepository
 from finance_ai_lab.modules.finance_ap.schemas import InvoiceCreateRequest
 from finance_ai_lab.modules.finance_ap.service import FinanceAPService
 
-TEST_DSN = "postgresql://finance_app:finance_dev_password@127.0.0.1:5439/finance_ai_lab"
 PARALLEL_SUBMITS = 6
 
 

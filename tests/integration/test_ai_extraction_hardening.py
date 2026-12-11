@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from db_support import TEST_DSN
 from finance_ai_lab.core.config import Settings
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.security import ActorContext, ActorRole
@@ -20,7 +21,6 @@ from finance_ai_lab.modules.ai_extraction.providers import (
 )
 from finance_ai_lab.modules.ai_extraction.service import AIExtractionService
 
-TEST_DSN = "postgresql://finance_app:finance_dev_password@127.0.0.1:5439/finance_ai_lab"
 N8N_KEY = "test-n8n-api-key-minimum-32-characters-long"
 PORTAL_KEY = "test-portal-api-key-minimum-32-characters-long"
 

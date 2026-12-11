@@ -1,11 +1,23 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from db_support import recreate_test_database
 from finance_ai_lab.core.config import Settings
 from finance_ai_lab.main import create_app
 
 N8N_TEST_KEY = "test-n8n-key-0123456789abcdefghijkl"
 PORTAL_TEST_KEY = "test-portal-key-0123456789abcdefghij"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _fresh_test_database(request: pytest.FixtureRequest) -> None:
+    """Integration sessions start from an empty, freshly migrated `*_test` database.
+
+    Unit-only runs skip it. If Postgres is unreachable this is a no-op and DB-backed tests
+    skip via their own probes.
+    """
+    if any("integration" in item.path.parts for item in request.session.items):
+        recreate_test_database()
 
 
 @pytest.fixture
