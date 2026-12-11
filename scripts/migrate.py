@@ -115,6 +115,10 @@ def apply_migrations(dsn: str, migrations_dir: Path) -> tuple[list[str], list[st
 
         rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
         applied_versions: set[str] = {str(row[0]) for row in rows}
+        # The SELECT opened an implicit transaction; without this commit every per-file
+        # `conn.transaction()` below would only be a SAVEPOINT inside it, and one failing
+        # file would roll back the files applied before it in the same run.
+        conn.commit()
         newly_applied: list[str] = []
 
         for sql_file in sql_files:
