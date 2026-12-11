@@ -1,4 +1,4 @@
-"""Golden invoice evaluation suite (6 cases) + Trust Boundary #2 firewall tests."""
+"""Golden invoice evaluation suite (8 cases) + Trust Boundary #2 firewall tests."""
 
 from decimal import Decimal
 from pathlib import Path

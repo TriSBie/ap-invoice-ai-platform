@@ -47,7 +47,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Apply migrations (fresh isolated test database)
+      - name: Apply migrations to the dev database (tests recreate finance_ai_lab_test)
         run: python scripts/migrate.py
 
       - name: Gate 1 — Ruff lint
