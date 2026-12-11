@@ -12,7 +12,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from db_support import TEST_DSN
+from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.security import ActorContext, ActorRole
 from finance_ai_lab.modules.finance_ap.repository import PostgresInvoiceRepository
@@ -55,6 +55,7 @@ def db_with_po() -> Iterator[tuple[Database, str]]:
         yield db, po_number
     finally:
         with db.transaction() as conn:
+            allow_audit_purge(conn)
             conn.execute(
                 """
                 DELETE FROM approval_logs

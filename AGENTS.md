@@ -41,6 +41,9 @@ These architectural boundaries are enforced automatically by `tests/unit/test_ar
 - **File upload validation:** Enforce byte-size cap, MIME allowlist, path-stripped filenames, and **magic bytes** verification (never trust client `Content-Type` headers alone).
 - **Untrusted AI output (Trust Boundary #2):** Treat LLM/OCR JSON as untrusted input; validate through Pydantic schemas, deterministic math checks, and confidence thresholds, routing failures to `MANUAL_ENTRY`.
 - **Defense-in-depth:** Enforce Segregation of Duties (SoD) in both `service.py` and PostgreSQL constraints, and return uniform error envelopes without leaking stack traces or SQL internals.
+- **Append-only audit trail:** `approval_logs` is INSERT-only. Migration `008_approval_logs_immutable.sql` rejects `UPDATE` always and `DELETE`/`TRUNCATE` with SQLSTATE `23001` (`restrict_violation`) unless the transaction ran `SET LOCAL finance_ai_lab.allow_audit_purge = 'on'`.
+  - Application code (`src/`) must **never** set `finance_ai_lab.allow_audit_purge`; it exists only for test cleanup (`tests/db_support.allow_audit_purge`, called in the same transaction as the `DELETE`) and an explicitly approved retention job.
+  - The trigger guards against accidental app writes, not a DBA (the lab role is a superuser). In production the app role must also be granted only `SELECT`/`INSERT` on `approval_logs`.
 
 ## 4. Database Migrations
 

@@ -11,6 +11,7 @@ import importlib.util
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import psycopg
 from psycopg import sql
@@ -23,6 +24,15 @@ TEST_DSN = os.environ.get(
 )
 
 ApplyMigrations = Callable[[str, Path], tuple[list[str], list[str]]]
+
+
+def allow_audit_purge(conn: psycopg.Connection[Any]) -> None:
+    """Lets the current transaction DELETE `approval_logs` rows (migration 008 escape hatch).
+
+    Test cleanup only: application code must never set `finance_ai_lab.allow_audit_purge`.
+    Call it inside the same transaction as the DELETE; `SET LOCAL` ends with that transaction.
+    """
+    conn.execute("SET LOCAL finance_ai_lab.allow_audit_purge = 'on'")
 
 
 def _load_apply_migrations() -> ApplyMigrations:

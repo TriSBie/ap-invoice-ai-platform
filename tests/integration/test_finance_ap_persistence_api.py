@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from db_support import TEST_DSN
+from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.config import Settings
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.main import create_app
@@ -46,6 +46,7 @@ def db_client() -> Iterator[TestClient]:
                     )
                     """
                 )
+                allow_audit_purge(conn)
                 conn.execute(
                     """
                     DELETE FROM approval_logs

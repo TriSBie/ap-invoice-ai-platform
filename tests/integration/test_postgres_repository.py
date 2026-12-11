@@ -2,9 +2,10 @@ import uuid
 from collections.abc import Iterator
 from decimal import Decimal
 
+import psycopg
 import pytest
 
-from db_support import TEST_DSN
+from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.exceptions import ConflictError, ForbiddenActionError
 from finance_ai_lab.modules.finance_ap.repository import (
@@ -34,6 +35,7 @@ def pg_repo() -> Iterator[PostgresInvoiceRepository]:
                 )
                 """
             )
+            allow_audit_purge(conn)
             conn.execute(
                 """
                 DELETE FROM approval_logs
@@ -177,3 +179,46 @@ def test_approve_enforces_db_sod_optimistic_lock_and_writes_outbox(
     assert len(outbox_rows) == 1
     assert outbox_rows[0].event_type == "INVOICE_APPROVED_FOR_ERP"
     assert outbox_rows[0].status == "PENDING"
+
+
+def test_approval_logs_are_append_only_except_explicit_purge(
+    pg_repo: PostgresInvoiceRepository,
+) -> None:
+    """Regression: audit rows cannot be rewritten or deleted by ordinary SQL (migration 008)."""
+    suffix = uuid.uuid4().hex[:8]
+    created, _ = pg_repo.create_invoice_with_audit(
+        _sample_create_data(suffix=suffix, idempotency_key=f"idem-audit-{suffix}"),
+        actor_role="MAKER",
+        request_id="req-audit",
+    )
+    select_logs = "SELECT * FROM approval_logs WHERE invoice_id = %s ORDER BY id"
+
+    def blocked() -> pytest.RaisesExc[psycopg.errors.RestrictViolation]:
+        return pytest.raises(psycopg.errors.RestrictViolation, match="append-only")
+
+    with psycopg.connect(TEST_DSN, autocommit=True) as conn:
+        before = conn.execute(select_logs, (created.id,)).fetchall()
+        assert len(before) == 1
+
+        # force_rollback: even without the trigger these statements never persist.
+        with blocked(), conn.transaction(force_rollback=True):
+            conn.execute(
+                "UPDATE approval_logs SET note = 'tampered' WHERE invoice_id = %s", (created.id,)
+            )
+        with blocked(), conn.transaction(force_rollback=True):
+            allow_audit_purge(conn)  # the purge flag allows deletes, never rewrites
+            conn.execute(
+                "UPDATE approval_logs SET note = 'tampered' WHERE invoice_id = %s", (created.id,)
+            )
+        with blocked(), conn.transaction(force_rollback=True):
+            conn.execute("DELETE FROM approval_logs WHERE invoice_id = %s", (created.id,))
+        with blocked(), conn.transaction(force_rollback=True):
+            conn.execute("TRUNCATE approval_logs")
+
+        assert conn.execute(select_logs, (created.id,)).fetchall() == before
+
+        with conn.transaction():
+            allow_audit_purge(conn)
+            purged = conn.execute("DELETE FROM approval_logs WHERE invoice_id = %s", (created.id,))
+            assert purged.rowcount == 1
+        assert conn.execute(select_logs, (created.id,)).fetchall() == []

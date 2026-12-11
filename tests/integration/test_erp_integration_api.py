@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from db_support import TEST_DSN
+from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.config import Settings
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.exceptions import ConflictError, ServiceUnavailableError
@@ -32,6 +32,7 @@ def _cleanup_test_invoices() -> None:
                 )
                 """
             )
+            allow_audit_purge(conn)
             conn.execute(
                 """
                 DELETE FROM approval_logs

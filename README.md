@@ -13,7 +13,7 @@ Nền tảng tự động hóa **Tiếp nhận, Trích xuất AI/OCR, Đối chi
 - **Fail-Closed Security & Trust Boundaries**:
   - **Trust Boundary #1 (Client -> API)**: `N8N_API_KEY` và `PORTAL_API_KEY` bắt buộc ≥ 32 ký tự, tách biệt, so sánh constant-time (`hmac.compare_digest`). Key nào gắn cứng danh tính nấy (`svc-n8n` không bao giờ tự nâng quyền `CHECKER`/`ADMIN`).
   - **Trust Boundary #2 (AI/OCR -> Domain)**: mọi JSON từ LLM/OCR đi qua Pydantic `extra="forbid"`, kiểm tra toán học `Decimal` và ngưỡng `AI_MIN_CONFIDENCE`; lỗi hoặc điểm tin cậy thấp tự động fallback `MANUAL_ENTRY` (không đoán, không trả 500).
-- **Defense-in-Depth SoD & Audit**: luật tách quyền Maker/Checker (`created_by != approved_by`) được cưỡng chế ở cả `service.py` lẫn ràng buộc PostgreSQL, kết hợp Optimistic Locking (`version` / `409 Conflict`), Idempotency Key và `approval_logs` bất biến.
+- **Defense-in-Depth SoD & Audit**: luật tách quyền Maker/Checker (`created_by != approved_by`) được cưỡng chế ở cả `service.py` lẫn ràng buộc PostgreSQL, kết hợp Optimistic Locking (`version` / `409 Conflict`), Idempotency Key và `approval_logs` bất biến (trigger ở `migrations/008_approval_logs_immutable.sql` chặn `UPDATE`/`DELETE`/`TRUNCATE`).
 
 ### Lộ trình 5 Milestones
 
