@@ -23,6 +23,9 @@ dev = [
   "pytest>=8.3.0",
   "ruff>=0.8.0",
   "mypy>=1.13.0",
+  # Starlette's TestClient (via fastapi.testclient) prefers httpx2; plain httpx is deprecated
+  # there. Runtime code keeps using httpx directly.
+  "httpx2>=2.0.0",
 ]
 
 [tool.hatch.build.targets.wheel]

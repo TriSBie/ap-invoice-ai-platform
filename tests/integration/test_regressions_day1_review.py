@@ -71,7 +71,7 @@ def test_blank_actor_id_is_rejected(client: TestClient, checker_headers: dict[st
 
 
 def test_non_ascii_api_key_returns_401_not_500(client: TestClient) -> None:
-    headers = {"X-API-Key": b"\xe9not-a-key", "X-Actor-Id": "u-1", "X-Actor-Role": "MAKER"}
+    headers = {b"X-API-Key": b"\xe9not-a-key", b"X-Actor-Id": b"u-1", b"X-Actor-Role": b"MAKER"}
     res = client.post(VALIDATE_URL, headers=headers, json=usd_invoice())
     assert res.status_code == 401
     assert res.json()["error"]["code"] == "UNAUTHORIZED_API_KEY"
