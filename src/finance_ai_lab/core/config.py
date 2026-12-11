@@ -1,9 +1,12 @@
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Shared with the standalone ERP worker, which reads it without building Settings (no API keys).
+ErpOutboxMaxAttempts = Annotated[int, Field(ge=1, le=50)]
 
 
 class Settings(BaseSettings):
@@ -33,6 +36,9 @@ class Settings(BaseSettings):
     db_statement_timeout_ms: int = Field(default=10000, ge=100, le=60000)
     db_pool_min_size: int = Field(default=2, ge=1, le=50)
     db_pool_max_size: int = Field(default=20, ge=2, le=100)
+    # One retry limit for the API dispatch endpoint and the ERP worker: claiming marks an
+    # expired PROCESSING row FAILED once attempts reach it, so both sides must agree.
+    erp_outbox_max_attempts: ErpOutboxMaxAttempts = 5
 
     # AI Extraction configuration (Trust Boundary #2: LLM output is always untrusted input)
     ai_provider: Literal["local", "gemini", "openai_compatible"] = "local"

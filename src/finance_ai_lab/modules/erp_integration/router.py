@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from finance_ai_lab.core.config import Settings, get_settings
 from finance_ai_lab.core.db import require_database
 from finance_ai_lab.core.security import ActorContext, ActorRole, require_roles
 from finance_ai_lab.modules.erp_integration.client import ErpClient
@@ -23,12 +24,16 @@ from finance_ai_lab.modules.erp_integration.service import ErpIntegrationService
 router = APIRouter(prefix="/api/v1/erp-integration", tags=["ERP Integration"])
 
 
-def get_erp_service(request: Request) -> ErpIntegrationService:
+def get_erp_service(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ErpIntegrationService:
     db = require_database(getattr(request.app.state, "db", None))
     erp_client: ErpClient | None = getattr(request.app.state, "erp_client_override", None)
     return ErpIntegrationService(
         repo=PostgresErpOutboxRepository(db),
         erp_client=erp_client,
+        max_attempts=settings.erp_outbox_max_attempts,
     )
 
 

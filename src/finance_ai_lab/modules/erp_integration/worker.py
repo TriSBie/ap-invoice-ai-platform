@@ -17,6 +17,9 @@ import uuid
 from pathlib import Path
 from types import FrameType
 
+from pydantic import TypeAdapter, ValidationError
+
+from finance_ai_lab.core.config import ErpOutboxMaxAttempts, Settings
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.security import ActorContext, ActorRole
 from finance_ai_lab.modules.erp_integration.client import (
@@ -53,19 +56,41 @@ def _read_env_file_value(env_path: Path, key: str) -> str | None:
     return None
 
 
+def _project_env_path() -> Path:
+    return Path(__file__).resolve().parents[3] / ".env"
+
+
 def resolve_database_url(cli_dsn: str | None) -> str:
     if cli_dsn and cli_dsn.strip():
         return cli_dsn.strip()
     env_dsn = os.environ.get("DATABASE_URL", "").strip()
     if env_dsn:
         return env_dsn
-    project_root = Path(__file__).resolve().parents[3]
-    dotenv_dsn = _read_env_file_value(project_root / ".env", "DATABASE_URL")
+    dotenv_dsn = _read_env_file_value(_project_env_path(), "DATABASE_URL")
     if dotenv_dsn:
         return dotenv_dsn
     raise ValueError(
         "DATABASE_URL is not configured. Pass --dsn, set DATABASE_URL, or configure .env."
     )
+
+
+def resolve_max_attempts(cli_max_attempts: int | None) -> int:
+    """--max-attempts wins; else ERP_OUTBOX_MAX_ATTEMPTS (env, then .env); else Settings default.
+
+    Same precedence as DATABASE_URL, and the same setting the API dispatch endpoint uses.
+    """
+    if cli_max_attempts is not None:
+        return cli_max_attempts
+    raw = os.environ.get("ERP_OUTBOX_MAX_ATTEMPTS", "").strip() or _read_env_file_value(
+        _project_env_path(), "ERP_OUTBOX_MAX_ATTEMPTS"
+    )
+    if not raw:
+        default: int = Settings.model_fields["erp_outbox_max_attempts"].default
+        return default
+    try:
+        return TypeAdapter(ErpOutboxMaxAttempts).validate_python(raw)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid ERP_OUTBOX_MAX_ATTEMPTS={raw!r}: must be 1..50") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,8 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-attempts",
         type=int,
-        default=5,
-        help="Maximum delivery attempts before stopping automatic retries (default: 5).",
+        default=None,
+        help=(
+            "Maximum delivery attempts before stopping automatic retries "
+            "(default: ERP_OUTBOX_MAX_ATTEMPTS, else 5)."
+        ),
     )
     parser.add_argument(
         "--dsn",
@@ -177,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         dsn = resolve_database_url(args.dsn)
+        max_attempts = resolve_max_attempts(args.max_attempts)
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
@@ -190,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             once=args.once,
             interval_seconds=args.interval,
             batch_size=args.batch_size,
-            max_attempts=args.max_attempts,
+            max_attempts=max_attempts,
             erp_client=client,
         )
     finally:

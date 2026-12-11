@@ -355,6 +355,64 @@ def test_stale_processing_on_final_attempt_becomes_failed_and_retryable(
     assert ok_matches[0]["external_erp_ref"] == expected_ref
 
 
+def test_dispatch_endpoint_honours_erp_outbox_max_attempts_setting(
+    erp_app_client: tuple[FastAPI, TestClient],
+) -> None:
+    """Regression: the API must use the same retry limit as the worker (one setting).
+
+    With ERP_OUTBOX_MAX_ATTEMPTS=2 an expired PROCESSING row on attempt 2 is final and must
+    become FAILED. A hard-coded limit of 5 would reclaim and SEND it instead.
+    """
+    _default_app, seed_tc = erp_app_client
+    suffix = uuid.uuid4().hex[:8]
+    inv_id = _submit_and_approve_invoice(seed_tc, suffix)
+
+    settings = Settings(
+        _env_file=None,
+        n8n_api_key=SecretStr(N8N_KEY),
+        portal_api_key=SecretStr(PORTAL_KEY),
+        database_url=TEST_DSN,
+        erp_outbox_max_attempts=2,
+    )
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            row = conn.execute(
+                """
+                UPDATE erp_outbox
+                SET status = 'PROCESSING',
+                    attempts = 2,
+                    next_retry_at = NOW() - INTERVAL '10 seconds'
+                WHERE aggregate_id = %s
+                RETURNING id
+                """,
+                (inv_id,),
+            ).fetchone()
+            assert row is not None
+            outbox_id = int(row["id"])
+
+        with TestClient(create_app(settings=settings)) as tc:
+            dispatch_res = tc.post(
+                "/api/v1/erp-integration/outbox/dispatch",
+                headers=_headers(PORTAL_KEY, "u-erp-admin", "ADMIN"),
+                json={"limit": 50},
+            )
+        assert dispatch_res.status_code == 200
+        assert all(r["invoice_id"] != inv_id for r in dispatch_res.json()["results"])
+
+        with db.connection() as conn:
+            current = conn.execute(
+                "SELECT status, attempts FROM erp_outbox WHERE id = %s",
+                (outbox_id,),
+            ).fetchone()
+        assert current is not None
+        assert current["status"] == "FAILED"
+        assert current["attempts"] == 2
+    finally:
+        db.close()
+
+
 def test_reconciliation_flags_processing_row_with_expired_lease(
     erp_app_client: tuple[FastAPI, TestClient],
 ) -> None:
