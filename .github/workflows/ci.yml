@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality gates (ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: finance_ai_lab
+          POSTGRES_USER: finance_app
+          POSTGRES_PASSWORD: finance_dev_password
+        ports:
+          - "5439:5432"
+        options: >-
+          --health-cmd "pg_isready -U finance_app -d finance_ai_lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://finance_app:finance_dev_password@127.0.0.1:5439/finance_ai_lab
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Apply migrations (fresh isolated test database)
+        run: python scripts/migrate.py
+
+      - name: Gate 1 — Ruff lint
+        run: ruff check src tests
+
+      - name: Gate 2 — Ruff format check
+        run: ruff format --check src tests
+
+      - name: Gate 3 — Mypy (strict)
+        run: mypy src tests
+
+      - name: Gate 4 — Pytest
+        run: pytest -v
