@@ -8,7 +8,7 @@ Thư mục này lưu 2 workflow n8n chuẩn GitOps (không hardcode API key hay 
    - `Route by Extraction & Math Status` phân 3 nhánh:
      - **Nhánh 1 (`SUBMITTED` + `AUTO_VALIDATED`)**: báo `info` cho Ops/Finance, sẵn sàng Checker duyệt tại `/hitl`.
      - **Nhánh 2 (`SUBMITTED` + `NEEDS_FINANCE_REVIEW`)**: báo `warning` kèm sai lệch toán học/VAT để Kế toán AP kiểm tra tại `/hitl`.
-     - **Nhánh 3 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp, lỗi schema hoặc file hỏng để nhập tay.
+     - **Nhánh 3 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp (effective confidence: điểm model tự báo bị hạ về 0 nếu số đọc ra không cộng khớp), lỗi schema hoặc file hỏng để nhập tay.
    - Các node Alert đều bật `continueOnFail: true` để việc thiếu `OPS_ALERT_WEBHOOK_URL` không làm gãy luồng tiếp nhận.
    - `Respond to Webhook` trả JSON gọn: `{ok, extraction_id, status, linked_invoice_id, deduplicated}`.
 2. `ap-invoice-error-handler.workflow.json` (`PEB AP Invoice Error Handler`):

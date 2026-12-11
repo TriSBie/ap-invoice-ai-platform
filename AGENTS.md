@@ -63,3 +63,5 @@ This runs, fail-fast and in order:
 2. `ruff format --check src tests`
 3. `mypy src tests` (`strict = true` in `pyproject.toml`)
 4. `pytest -v`
+
+Integration tests recreate a disposable database (`finance_ai_lab_test` by default, see `tests/db_support.py`) at the start of each pytest session; the name must end in `_test`. Parallel worktrees set `FINANCE_AI_LAB_TEST_DSN` to their own `*_test` database. Never point it at the dev database.

@@ -12,7 +12,7 @@ Nền tảng tự động hóa **Tiếp nhận, Trích xuất AI/OCR, Đối chi
 - **Zero Floating-Point Drift**: 100% tính toán tiền tệ (VND/USD/THB, chiết khấu, VAT, quy đổi `base_total_vnd`) dùng `decimal.Decimal` (`ROUND_HALF_UP`, `NUMERIC(18,2)` guard).
 - **Fail-Closed Security & Trust Boundaries**:
   - **Trust Boundary #1 (Client -> API)**: `N8N_API_KEY` và `PORTAL_API_KEY` bắt buộc ≥ 32 ký tự, tách biệt, so sánh constant-time (`hmac.compare_digest`). Key nào gắn cứng danh tính nấy (`svc-n8n` không bao giờ tự nâng quyền `CHECKER`/`ADMIN`).
-  - **Trust Boundary #2 (AI/OCR -> Domain)**: mọi JSON từ LLM/OCR đi qua Pydantic `extra="forbid"`, kiểm tra toán học `Decimal` và ngưỡng `AI_MIN_CONFIDENCE`; lỗi hoặc điểm tin cậy thấp tự động fallback `MANUAL_ENTRY` (không đoán, không trả 500).
+  - **Trust Boundary #2 (AI/OCR -> Domain)**: mọi JSON từ LLM/OCR đi qua Pydantic `extra="forbid"`, kiểm tra toán học `Decimal` và ngưỡng `AI_MIN_CONFIDENCE` áp lên **effective confidence**: điểm LLM tự báo bị hạ về 0 nếu số đọc ra không cộng khớp (subtotal − chiết khấu + VAT ≠ tổng, hoặc tổng dòng hàng ≠ subtotal) hay vi phạm luật domain. Lỗi hoặc điểm thấp tự động fallback `MANUAL_ENTRY` (không đoán, không trả 500).
 - **Defense-in-Depth SoD & Audit**: luật tách quyền Maker/Checker (`created_by != approved_by`) được cưỡng chế ở cả `service.py` lẫn ràng buộc PostgreSQL, kết hợp Optimistic Locking (`version` / `409 Conflict`), Idempotency Key và `approval_logs` bất biến (trigger ở `migrations/008_approval_logs_immutable.sql` chặn `UPDATE`/`DELETE`/`TRUNCATE`).
 
 ### Lộ trình 5 Milestones
@@ -20,10 +20,10 @@ Nền tảng tự động hóa **Tiếp nhận, Trích xuất AI/OCR, Đối chi
 | Milestone | Phạm vi chính | Thành phần tiêu biểu |
 | :--- | :--- | :--- |
 | **M1 — Core & Validation** | Toán học tài chính `Decimal` đa tiền tệ, chuẩn hóa MST VN (`10` / `10-3`), Auth/RBAC fail-closed, cổng CI local | `core/`, `modules/finance_ap/`, `scripts/check.ps1` |
-| **M2 — Ledger & 3-Way Match** | Lưu trữ PostgreSQL, đối chiếu PO–GRN–Invoice, Idempotency Key, Optimistic Lock `409`, SoD hai tầng, bảng `erp_outbox` | `migrations/001..002`, `finance_ap/repository.py` |
-| **M3 — AI Extraction & Eval** | Upload PDF/PNG/JPEG/TXT kiểm tra magic bytes, chống trùng SHA-256, provider `local` & `gemini`, FinOps metrics, bộ 6 golden invoices | `modules/ai_extraction/`, `migrations/003..004`, `evals/` |
+| **M2 — Ledger & 3-Way Match** | Lưu trữ PostgreSQL, đối chiếu PO–GRN–Invoice lũy kế trong 1 transaction có khóa PO, Idempotency Key, Optimistic Lock `409`, SoD hai tầng, chống trùng theo MST + mẫu số + ký hiệu + số hóa đơn (gắn cờ nghi trùng khi thiếu ký hiệu), bảng `erp_outbox` | `migrations/001..002`, `007`, `finance_ap/repository.py` |
+| **M3 — AI Extraction & Eval** | Upload PDF/PNG/JPEG/TXT kiểm tra magic bytes, chống trùng SHA-256, provider `local`, `gemini` & OpenAI-compatible, FinOps metrics, confidence từ check xác định, bộ 8 golden invoices (đo `false_accept_count`) | `modules/ai_extraction/`, `migrations/003..004`, `evals/` |
 | **M4 — n8n & HITL Portal** | Workflow n8n (Intake -> FastAPI -> Switch 3 nhánh -> Alert + Error Handler) và giao diện duyệt Human-in-the-Loop cho Maker/Checker | `workflows/n8n/`, giao diện `/hitl` |
-| **M5 — ERP Worker & Docker** | Worker chạy Outbox Pattern đồng bộ ERP (`--once` / `--interval`), retry & reconciliation; đóng gói Docker multi-stage non-root & Compose `--profile full` | `modules/erp_integration/`, `Dockerfile`, `docker-compose.yml` |
+| **M5 — ERP Worker & Docker** | Worker chạy Outbox Pattern đồng bộ ERP (`--once` / `--interval`), lease + fencing, retry tối đa `ERP_OUTBOX_MAX_ATTEMPTS` & reconciliation; đóng gói Docker multi-stage non-root & Compose `--profile full` | `modules/erp_integration/`, `Dockerfile`, `docker-compose.yml` |
 
 ---
 
@@ -46,6 +46,8 @@ docker compose up -d postgres
 .\.venv\Scripts\python.exe scripts\migrate.py
 
 # 5. Chạy 4 cổng chất lượng bắt buộc (ruff check, ruff format, mypy strict, pytest)
+#    Integration test tự DROP/CREATE DB riêng `finance_ai_lab_test` mỗi lần chạy (không đụng DB dev).
+#    Chạy song song nhiều worktree: đặt FINANCE_AI_LAB_TEST_DSN tới DB khác, tên bắt buộc kết thúc `_test`.
 .\scripts\check.ps1
 
 # 6. Chạy API server (dùng --host 0.0.0.0 nếu gọi từ container n8n)
@@ -66,6 +68,8 @@ docker compose up -d postgres
 | :--- | :--- | :--- |
 | **n8n Automation** | `X-API-Key: <N8N_API_KEY>` | Cố định `svc-n8n` / `N8N_BOT` (bỏ qua mọi header role gửi kèm, không có quyền `APPROVE`) |
 | **Portal / HITL UI** | `X-API-Key: <PORTAL_API_KEY>` + `X-Actor-Id` + `X-Actor-Role` | `MAKER` / `CHECKER` / `ADMIN` (không được tự mạo danh `N8N_BOT`) |
+
+> Giới hạn hiện tại: danh tính Portal do trình duyệt tự khai qua header, nên SoD chỉ có hiệu lực khi tin người giữ portal key. Thiết kế thay thế (session cookie có chữ ký) nằm ở `docs/adr/002-portal-session-auth.md`, trạng thái **Proposed**.
 
 ---
 
@@ -98,6 +102,10 @@ curl.exe -sS -X POST `
 .\.venv\Scripts\python.exe -m finance_ai_lab.modules.erp_integration.worker --interval 10
 ```
 
+- Số lần thử tối đa lấy từ `ERP_OUTBOX_MAX_ATTEMPTS` (mặc định 5), dùng chung cho API `/outbox/dispatch` và worker; cờ `--max-attempts` của worker ghi đè.
+- Worker chết giữa lúc gửi: dòng `PROCESSING` hết lease (300s) được claim lại; nếu đó đã là lần thử cuối thì chuyển `FAILED` với lỗi "ERP outcome unknown" để người kiểm ERP trước khi bấm Retry (không gửi lại mù).
+- `GET /api/v1/erp-integration/reconciliation`: `in_sync` chỉ đúng khi không có outbox `FAILED` và không có hóa đơn orphan. Orphan = hóa đơn `APPROVED` mà không có dòng outbox, hoặc outbox đã `SENT` nhưng hóa đơn chưa `POSTED_TO_ERP`, hoặc outbox `PROCESSING` đã hết lease.
+
 ### Chạy trọn bộ stack bằng Docker Compose (`--profile full`)
 
 File `Dockerfile` dùng multi-stage `python:3.11-slim`, chạy dưới user non-root `appuser`, có `HEALTHCHECK` tới `/health`. Service `postgres` mặc định vẫn giữ nguyên để không ảnh hưởng luồng dev local; khi muốn chạy đồng thời `postgres` + `api` + `erp-worker`:
@@ -124,8 +132,8 @@ finance-ai-lab/
 │   └── lab-notes.html          # Tài liệu ôn tập tương tác
 ├── evals/
 │   ├── expected_manifest.json  # Kỳ vọng chuẩn cho bộ Eval AI
-│   └── golden_invoices/        # 6 hóa đơn mẫu (USD/VND/THB, lỗi VAT, ảnh mờ, prompt injection)
-├── migrations/                 # SQL migrations có phiên bản (001..004+)
+│   └── golden_invoices/        # 8 hóa đơn mẫu (USD/VND/THB, lỗi VAT, ảnh mờ, prompt injection, 2 ca đọc sai số)
+├── migrations/                 # SQL migrations có phiên bản (001..008)
 ├── scripts/
 │   ├── check.ps1               # Quality gates: ruff check/format, mypy strict, pytest
 │   └── migrate.py              # Migration runner idempotent
@@ -136,6 +144,7 @@ finance-ai-lab/
 │       ├── ai_extraction/      # OCR/Vision LLM, Pydantic Firewall, SHA-256 Dedup, Eval
 │       └── erp_integration/    # Transactional Outbox Worker & ERP Reconciliation
 ├── tests/
+│   ├── db_support.py           # Tạo lại DB *_test cho integration + helper allow_audit_purge
 │   ├── unit/                   # Pure domain, architecture boundaries, evals, n8n JSON tests
 │   └── integration/            # FastAPI contract, PostgreSQL repository & hardening tests
 ├── workflows/n8n/              # Export JSON workflow n8n + Runbook tiếng Việt
