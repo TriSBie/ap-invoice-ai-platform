@@ -57,7 +57,8 @@ def _read_env_file_value(env_path: Path, key: str) -> str | None:
 
 
 def _project_env_path() -> Path:
-    return Path(__file__).resolve().parents[3] / ".env"
+    # worker.py -> erp_integration -> modules -> finance_ai_lab -> src -> repository root
+    return Path(__file__).resolve().parents[4] / ".env"
 
 
 def resolve_database_url(cli_dsn: str | None) -> str:

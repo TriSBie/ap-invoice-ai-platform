@@ -46,3 +46,10 @@ def test_worker_rejects_invalid_env_setting(monkeypatch: pytest.MonkeyPatch, raw
     monkeypatch.setenv("ERP_OUTBOX_MAX_ATTEMPTS", raw)
     with pytest.raises(ValueError):
         _resolved_max_attempts(["--once"])
+
+
+def test_project_env_path_points_to_repository_root_dotenv() -> None:
+    # Regression: parents[3] resolved to src/.env, so a local worker silently ignored the
+    # DATABASE_URL / ERP_OUTBOX_MAX_ATTEMPTS that the API reads from the root .env.
+    repository_root = Path(__file__).resolve().parents[2]
+    assert worker._project_env_path() == repository_root / ".env"
