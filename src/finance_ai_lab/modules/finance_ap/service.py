@@ -237,59 +237,63 @@ class FinanceAPService:
                     http_status=422,
                 )
 
-        discrepancies = list(math_res.discrepancies)
-        if payload.po_number is None:
-            match_status = "NO_PO"
-            discrepancies.append("Non-PO invoice requires Finance review")
-        else:
-            po = repo.get_po_with_grn_summary(payload.po_number)
-            if po is None:
-                raise NotFoundError(
-                    code="PO_NOT_FOUND",
-                    message=f"Purchase order {payload.po_number} not found",
-                )
-            po_issues = _evaluate_three_way_match(
-                payload=payload,
-                taxable_amount=math_res.taxable_amount,
-                po=po,
-            )
-            if po_issues:
-                match_status = "MISMATCH"
-                discrepancies.extend(po_issues)
+        def decide(po: PurchaseOrderSummary | None) -> CreateInvoiceData:
+            # Called by the repository inside the insert transaction while the PO row is
+            # locked, so the cumulative billed totals cannot go stale between read and write.
+            discrepancies = list(math_res.discrepancies)
+            if payload.po_number is None:
+                match_status = "NO_PO"
+                discrepancies.append("Non-PO invoice requires Finance review")
             else:
-                match_status = "MATCHED"
+                if po is None:
+                    raise NotFoundError(
+                        code="PO_NOT_FOUND",
+                        message=f"Purchase order {payload.po_number} not found",
+                    )
+                po_issues = _evaluate_three_way_match(
+                    payload=payload,
+                    taxable_amount=math_res.taxable_amount,
+                    po=po,
+                )
+                if po_issues:
+                    match_status = "MISMATCH"
+                    discrepancies.extend(po_issues)
+                else:
+                    match_status = "MATCHED"
 
-        final_status = (
-            InvoiceReviewStatus.AUTO_VALIDATED.value
-            if math_res.is_valid_math and match_status == "MATCHED"
-            else InvoiceReviewStatus.NEEDS_FINANCE_REVIEW.value
-        )
+            final_status = (
+                InvoiceReviewStatus.AUTO_VALIDATED.value
+                if math_res.is_valid_math and match_status == "MATCHED"
+                else InvoiceReviewStatus.NEEDS_FINANCE_REVIEW.value
+            )
 
-        create_data = CreateInvoiceData(
-            invoice_no=payload.invoice_no,
-            vendor_tax_code=payload.vendor_tax_code,
+            return CreateInvoiceData(
+                invoice_no=payload.invoice_no,
+                vendor_tax_code=payload.vendor_tax_code,
+                po_number=payload.po_number,
+                currency=payload.currency.value,
+                exchange_rate=payload.exchange_rate,
+                discount_amount=math_res.discount_amount,
+                vat_rate=payload.vat_rate,
+                declared_subtotal=payload.declared_subtotal,
+                declared_vat=payload.declared_vat,
+                declared_total=payload.declared_total,
+                computed_subtotal=math_res.computed_subtotal,
+                computed_vat=math_res.computed_vat,
+                computed_total=math_res.computed_total,
+                base_total_vnd=math_res.base_total_vnd,
+                line_items=[item.model_dump(mode="json") for item in payload.line_items],
+                discrepancies=discrepancies,
+                match_status=match_status,
+                status=final_status,
+                idempotency_key=clean_key,
+                request_hash=request_hash,
+                created_by=actor.actor_id,
+            )
+
+        return repo.create_invoice_matched_atomic(
             po_number=payload.po_number,
-            currency=payload.currency.value,
-            exchange_rate=payload.exchange_rate,
-            discount_amount=math_res.discount_amount,
-            vat_rate=payload.vat_rate,
-            declared_subtotal=payload.declared_subtotal,
-            declared_vat=payload.declared_vat,
-            declared_total=payload.declared_total,
-            computed_subtotal=math_res.computed_subtotal,
-            computed_vat=math_res.computed_vat,
-            computed_total=math_res.computed_total,
-            base_total_vnd=math_res.base_total_vnd,
-            line_items=[item.model_dump(mode="json") for item in payload.line_items],
-            discrepancies=discrepancies,
-            match_status=match_status,
-            status=final_status,
-            idempotency_key=clean_key,
-            request_hash=request_hash,
-            created_by=actor.actor_id,
-        )
-        return repo.create_invoice_with_audit(
-            data=create_data,
+            decide=decide,
             actor_role=actor.role.value,
             request_id=request_id,
         )

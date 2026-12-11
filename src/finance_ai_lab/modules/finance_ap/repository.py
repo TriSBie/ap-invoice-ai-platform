@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -133,6 +134,14 @@ class InvoiceRepository(Protocol):
     def create_invoice_with_audit(
         self,
         data: CreateInvoiceData,
+        actor_role: str,
+        request_id: str | None = None,
+    ) -> tuple[InvoiceRecord, bool]: ...
+
+    def create_invoice_matched_atomic(
+        self,
+        po_number: str | None,
+        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
         actor_role: str,
         request_id: str | None = None,
     ) -> tuple[InvoiceRecord, bool]: ...
@@ -291,6 +300,106 @@ def _append_approval_log(
     )
 
 
+_INSERT_INVOICE_SQL = """
+        INSERT INTO invoices (
+            invoice_no, vendor_tax_code, po_number, currency, exchange_rate,
+            discount_amount, vat_rate, declared_subtotal, declared_vat, declared_total,
+            computed_subtotal, computed_vat, computed_total, base_total_vnd,
+            line_items, discrepancies, match_status, status,
+            idempotency_key, request_hash, created_by
+        ) VALUES (
+            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, %s
+        )
+        ON CONFLICT (idempotency_key) DO NOTHING
+        RETURNING *
+"""
+
+
+def _insert_invoice_with_audit(
+    conn: psycopg.Connection[dict[str, Any]],
+    data: CreateInvoiceData,
+    *,
+    actor_role: str,
+    request_id: str | None,
+) -> tuple[InvoiceRecord, bool]:
+    """Inserts invoice + SUBMITTED audit log inside the caller's transaction.
+
+    Returns `(record, created)`; `created=False` is a safe idempotent replay for a matching
+    `(idempotency_key, request_hash)`. Raises `ConflictError` on idempotency payload mismatch
+    or duplicate `(vendor_tax_code, invoice_no)`.
+    """
+    params = (
+        data.invoice_no,
+        data.vendor_tax_code,
+        data.po_number,
+        data.currency,
+        data.exchange_rate,
+        data.discount_amount,
+        data.vat_rate,
+        data.declared_subtotal,
+        data.declared_vat,
+        data.declared_total,
+        data.computed_subtotal,
+        data.computed_vat,
+        data.computed_total,
+        data.base_total_vnd,
+        Jsonb(data.line_items),
+        Jsonb(data.discrepancies),
+        data.match_status,
+        data.status,
+        data.idempotency_key,
+        data.request_hash,
+        data.created_by,
+    )
+    try:
+        inserted = conn.execute(_INSERT_INVOICE_SQL, params).fetchone()
+    except psycopg.errors.UniqueViolation as err:
+        raise ConflictError(
+            code="DUPLICATE_INVOICE",
+            message=f"Invoice {data.invoice_no} for vendor {data.vendor_tax_code} already exists",
+        ) from err
+    except psycopg.errors.ForeignKeyViolation as err:
+        raise NotFoundError(
+            code="PO_NOT_FOUND",
+            message=f"Purchase order {data.po_number} does not exist",
+        ) from err
+    if inserted is None:
+        existing_row = conn.execute(
+            "SELECT * FROM invoices WHERE idempotency_key = %s",
+            (data.idempotency_key,),
+        ).fetchone()
+        if existing_row is None:
+            raise ConflictError(
+                code="IDEMPOTENCY_CONFLICT",
+                message="Concurrent idempotency conflict; please retry",
+            )
+        existing = _row_to_invoice(existing_row)
+        if existing.request_hash != data.request_hash:
+            raise ConflictError(
+                code="IDEMPOTENCY_PAYLOAD_MISMATCH",
+                message="Idempotency-Key was already used with a different payload",
+            )
+        return existing, False
+
+    record = _row_to_invoice(inserted)
+    _append_approval_log(
+        conn,
+        invoice_id=record.id,
+        action="SUBMITTED",
+        actor_id=data.created_by,
+        actor_role=actor_role,
+        from_status=None,
+        to_status=record.status,
+        snapshot=_invoice_snapshot(record),
+        request_id=request_id,
+    )
+    return record, True
+
+
 class PostgresInvoiceRepository:
     """PostgreSQL implementation (psycopg v3) with strict atomic transactions."""
 
@@ -298,6 +407,14 @@ class PostgresInvoiceRepository:
         self._db = db
 
     def get_po_with_grn_summary(self, po_number: str) -> PurchaseOrderSummary | None:
+        with self._db.connection() as conn:
+            return self._po_summary_on(conn, po_number)
+
+    @staticmethod
+    def _po_summary_on(
+        conn: psycopg.Connection[dict[str, Any]], po_number: str
+    ) -> PurchaseOrderSummary | None:
+        """Aggregates PO + GRN + already-billed totals on the caller's connection."""
         sql = """
             WITH target_po AS (
                 SELECT
@@ -357,8 +474,7 @@ class PostgresInvoiceRepository:
             CROSS JOIN billed_amount_agg ba
             CROSS JOIN billed_qty_agg bq
         """
-        with self._db.connection() as conn:
-            row = conn.execute(sql, (po_number,)).fetchone()
+        row = conn.execute(sql, (po_number,)).fetchone()
         if row is None:
             return None
         return PurchaseOrderSummary(
@@ -421,99 +537,39 @@ class PostgresInvoiceRepository:
         actor_role: str,
         request_id: str | None = None,
     ) -> tuple[InvoiceRecord, bool]:
-        """Inserts invoice + SUBMITTED audit log atomically.
-
-        Returns `(record, created)`:
-        - `created=True`: newly inserted.
-        - `created=False`: safe idempotent replay for matching `(idempotency_key, request_hash)`.
-        Raises `ConflictError` on idempotency payload mismatch or duplicate invoice_no.
-        """
-        insert_sql = """
-            INSERT INTO invoices (
-                invoice_no, vendor_tax_code, po_number, currency, exchange_rate,
-                discount_amount, vat_rate, declared_subtotal, declared_vat, declared_total,
-                computed_subtotal, computed_vat, computed_total, base_total_vnd,
-                line_items, discrepancies, match_status, status,
-                idempotency_key, request_hash, created_by
-            ) VALUES (
-                %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s,
-                %s, %s, %s, %s,
-                %s, %s, %s, %s,
-                %s, %s, %s
+        """Inserts a pre-decided invoice + SUBMITTED audit log atomically (no PO lock)."""
+        with self._db.transaction() as conn:
+            return _insert_invoice_with_audit(
+                conn, data, actor_role=actor_role, request_id=request_id
             )
-            ON CONFLICT (idempotency_key) DO NOTHING
-            RETURNING *
-        """
-        params = (
-            data.invoice_no,
-            data.vendor_tax_code,
-            data.po_number,
-            data.currency,
-            data.exchange_rate,
-            data.discount_amount,
-            data.vat_rate,
-            data.declared_subtotal,
-            data.declared_vat,
-            data.declared_total,
-            data.computed_subtotal,
-            data.computed_vat,
-            data.computed_total,
-            data.base_total_vnd,
-            Jsonb(data.line_items),
-            Jsonb(data.discrepancies),
-            data.match_status,
-            data.status,
-            data.idempotency_key,
-            data.request_hash,
-            data.created_by,
-        )
-        try:
-            with self._db.transaction() as conn:
-                inserted = conn.execute(insert_sql, params).fetchone()
-                if inserted is None:
-                    existing_row = conn.execute(
-                        "SELECT * FROM invoices WHERE idempotency_key = %s",
-                        (data.idempotency_key,),
-                    ).fetchone()
-                    if existing_row is None:
-                        raise ConflictError(
-                            code="IDEMPOTENCY_CONFLICT",
-                            message="Concurrent idempotency conflict; please retry",
-                        )
-                    existing = _row_to_invoice(existing_row)
-                    if existing.request_hash != data.request_hash:
-                        raise ConflictError(
-                            code="IDEMPOTENCY_PAYLOAD_MISMATCH",
-                            message="Idempotency-Key was already used with a different payload",
-                        )
-                    return existing, False
 
-                record = _row_to_invoice(inserted)
-                _append_approval_log(
-                    conn,
-                    invoice_id=record.id,
-                    action="SUBMITTED",
-                    actor_id=data.created_by,
-                    actor_role=actor_role,
-                    from_status=None,
-                    to_status=record.status,
-                    snapshot=_invoice_snapshot(record),
-                    request_id=request_id,
+    def create_invoice_matched_atomic(
+        self,
+        po_number: str | None,
+        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
+        actor_role: str,
+        request_id: str | None = None,
+    ) -> tuple[InvoiceRecord, bool]:
+        """Runs 3-Way Matching and the insert in one transaction under a PO row lock.
+
+        `FOR NO KEY UPDATE` serializes concurrent invoices billed against the same PO, so the
+        second one cannot reuse a stale cumulative total and pass as MATCHED. Under READ
+        COMMITTED the summary query runs after the lock is granted and therefore sees invoices
+        committed while this transaction waited. The lock does not block FK checks
+        (`FOR KEY SHARE`) from unrelated inserts such as goods receipts.
+        """
+        with self._db.transaction() as conn:
+            po: PurchaseOrderSummary | None = None
+            if po_number is not None:
+                conn.execute(
+                    "SELECT id FROM purchase_orders WHERE po_number = %s FOR NO KEY UPDATE",
+                    (po_number,),
                 )
-                return record, True
-        except psycopg.errors.UniqueViolation as err:
-            raise ConflictError(
-                code="DUPLICATE_INVOICE",
-                message=(
-                    f"Invoice {data.invoice_no} for vendor {data.vendor_tax_code} already exists"
-                ),
-            ) from err
-        except psycopg.errors.ForeignKeyViolation as err:
-            raise NotFoundError(
-                code="PO_NOT_FOUND",
-                message=f"Purchase order {data.po_number} does not exist",
-            ) from err
+                po = self._po_summary_on(conn, po_number)
+            data = decide(po)
+            return _insert_invoice_with_audit(
+                conn, data, actor_role=actor_role, request_id=request_id
+            )
 
     def approve_invoice_atomic(
         self,

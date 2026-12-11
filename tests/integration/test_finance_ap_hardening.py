@@ -3,7 +3,7 @@ NUMERIC(18,2) overflow guards, and status filter validation.
 """
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -127,6 +127,16 @@ class _FakeInvoiceRepo:
     ) -> tuple[InvoiceRecord, bool]:
         self.create_calls += 1
         raise AssertionError("create_invoice_with_audit should not be called in this test")
+
+    def create_invoice_matched_atomic(
+        self,
+        po_number: str | None,
+        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
+        actor_role: str,
+        request_id: str | None = None,
+    ) -> tuple[InvoiceRecord, bool]:
+        po = self.get_po_with_grn_summary(po_number) if po_number is not None else None
+        return self.create_invoice_with_audit(decide(po), actor_role, request_id)
 
     def approve_invoice_atomic(
         self,
