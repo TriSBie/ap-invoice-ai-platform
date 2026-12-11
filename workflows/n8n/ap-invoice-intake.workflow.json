@@ -131,6 +131,39 @@
               },
               "renameOutput": true,
               "outputKey": "SUBMITTED_NEEDS_FINANCE_REVIEW"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-submitted-final",
+                    "leftValue": "={{$json.status}}",
+                    "rightValue": "SUBMITTED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-invoice-already-final",
+                    "leftValue": "={{$json.linked_invoice_status ?? ''}}",
+                    "rightValue": "^(APPROVED|REJECTED|POSTED_TO_ERP)$",
+                    "operator": {
+                      "type": "string",
+                      "operation": "regex"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SUBMITTED_ALREADY_PROCESSED"
             }
           ]
         },
@@ -265,6 +298,13 @@
         [
           {
             "node": "Notify Ops / Finance (Needs Review)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
             "type": "main",
             "index": 0
           }

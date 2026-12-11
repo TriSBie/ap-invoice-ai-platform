@@ -5,12 +5,13 @@ Thư mục này lưu 2 workflow n8n chuẩn GitOps (không hardcode API key hay 
 1. `ap-invoice-intake.workflow.json` (`PEB AP Invoice Intake -> FastAPI AI -> Alert`):
    - `Webhook Intake` (`POST /webhook/ap-invoice-intake`) nhận file multipart field `file`.
    - `FastAPI AI Extract & Auto-Submit` gọi `POST http://host.docker.internal:8000/api/v1/ai-extraction/invoices?auto_submit=true` kèm header `X-API-Key: {{$env.FINANCE_N8N_API_KEY}}`, retry 3 lần (`waitBetweenTries: 2000ms`, `timeout: 30000ms`).
-   - `Route by Extraction & Math Status` phân 3 nhánh:
+   - `Route by Extraction & Math Status` phân 4 nhánh:
      - **Nhánh 1 (`SUBMITTED` + `AUTO_VALIDATED`)**: báo `info` cho Ops/Finance, sẵn sàng Checker duyệt tại `/hitl`.
      - **Nhánh 2 (`SUBMITTED` + `NEEDS_FINANCE_REVIEW`)**: báo `warning` kèm sai lệch toán học/VAT để Kế toán AP kiểm tra tại `/hitl`.
-     - **Nhánh 3 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp (effective confidence: điểm model tự báo bị hạ về 0 nếu số đọc ra không cộng khớp), lỗi schema hoặc file hỏng để nhập tay.
+     - **Nhánh 3 (`SUBMITTED` + hóa đơn đã `APPROVED`/`REJECTED`/`POSTED_TO_ERP`)**: gửi lại file của hóa đơn đã chốt; không báo động, đi thẳng tới `Respond to Webhook` (`ok: true`, `deduplicated: true`). Trước đây trường hợp này rơi vào nhánh fallback và bắn cảnh báo `high` sai nội dung.
+     - **Nhánh 4 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp (effective confidence: điểm model tự báo bị hạ về 0 nếu số đọc ra không cộng khớp), lỗi schema hoặc file hỏng để nhập tay.
    - Các node Alert đều bật `continueOnFail: true` để việc thiếu `OPS_ALERT_WEBHOOK_URL` không làm gãy luồng tiếp nhận.
-   - `Respond to Webhook` trả JSON gọn: `{ok, extraction_id, status, linked_invoice_id, deduplicated}`.
+   - `Respond to Webhook` trả JSON gọn: `{ok, extraction_id, status, linked_invoice_id, linked_invoice_status, deduplicated}`.
 2. `ap-invoice-error-handler.workflow.json` (`PEB AP Invoice Error Handler`):
    - `Error Trigger` -> `Format Incident` -> `Send Incident Alert` gửi tên workflow, node lỗi, thông điệp lỗi và `execution_id` / `execution_url` tới `$env.OPS_ALERT_WEBHOOK_URL`.
 

@@ -82,7 +82,13 @@ def test_intake_workflow_structure_and_required_nodes() -> None:
     assert len(switch_nodes) == 1
     switch_name = switch_nodes[0]["name"]
     switch_outputs = workflow["connections"][switch_name]["main"]
-    assert len(switch_outputs) == 3
+    assert len(switch_outputs) == 4
+
+    # Regression N1: binaryPropertyName renamed the multipart field to `file0` and
+    # binaryData swallowed the whole body, so the HTTP node found no binary `file`.
+    webhook_options = webhook_nodes[0]["parameters"].get("options", {})
+    assert "binaryPropertyName" not in webhook_options
+    assert "binaryData" not in webhook_options
 
     switch_serialized = json.dumps(switch_nodes[0]["parameters"])
     assert "SUBMITTED" in switch_serialized
@@ -178,3 +184,30 @@ def test_error_handler_workflow_structure_and_incident_alert() -> None:
 def test_workflows_contain_no_hardcoded_secrets() -> None:
     _assert_no_hardcoded_secrets(INTAKE_WORKFLOW_PATH)
     _assert_no_hardcoded_secrets(ERROR_WORKFLOW_PATH)
+
+
+def test_reupload_of_already_processed_invoice_skips_alerts() -> None:
+    """Regression: re-uploading the file of an APPROVED/REJECTED/POSTED_TO_ERP invoice returns
+    status=SUBMITTED + deduplicated, which matched neither rule and fell through to the
+    MANUAL_ENTRY fallback, firing a false high-severity "AI below threshold" alert.
+    """
+    workflow = _load_workflow(INTAKE_WORKFLOW_PATH)
+    switch = _nodes_by_type(workflow, "n8n-nodes-base.switch")[0]
+    rules = switch["parameters"]["rules"]["values"]
+    outputs = workflow["connections"][switch["name"]]["main"]
+    respond_name = _nodes_by_type(workflow, "n8n-nodes-base.respondToWebhook")[0]["name"]
+
+    final_rules = [
+        index
+        for index, rule in enumerate(rules)
+        if all(status in json.dumps(rule) for status in ("APPROVED", "REJECTED", "POSTED_TO_ERP"))
+    ]
+    assert len(final_rules) == 1, "Switch needs one rule for already-processed invoices"
+    final_index = final_rules[0]
+    rule_conditions = rules[final_index]["conditions"]["conditions"]
+    assert any(c["rightValue"] == "SUBMITTED" for c in rule_conditions)
+    assert [target["node"] for target in outputs[final_index]] == [respond_name]
+
+    # The fallback (last output) still alerts for genuine MANUAL_ENTRY results.
+    fallback_targets = [target["node"] for target in outputs[len(rules)]]
+    assert fallback_targets == ["Notify Ops / Finance (Manual Entry)"]
