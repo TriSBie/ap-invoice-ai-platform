@@ -23,6 +23,7 @@ from finance_ai_lab.modules.finance_ap.repository import (
     ApprovalLogRecord,
     CreateInvoiceData,
     ErpOutboxRecord,
+    InvoiceIdentity,
     InvoiceRecord,
     PurchaseOrderSummary,
 )
@@ -132,12 +133,13 @@ class _FakeInvoiceRepo:
     def create_invoice_matched_atomic(
         self,
         po_number: str | None,
-        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
+        identity: InvoiceIdentity,
+        decide: Callable[[PurchaseOrderSummary | None, list[int]], CreateInvoiceData],
         actor_role: str,
         request_id: str | None = None,
     ) -> tuple[InvoiceRecord, bool]:
         po = self.get_po_with_grn_summary(po_number) if po_number is not None else None
-        return self.create_invoice_with_audit(decide(po), actor_role, request_id)
+        return self.create_invoice_with_audit(decide(po, []), actor_role, request_id)
 
     def approve_invoice_atomic(
         self,

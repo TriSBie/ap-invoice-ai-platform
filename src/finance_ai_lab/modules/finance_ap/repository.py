@@ -33,6 +33,16 @@ class PurchaseOrderSummary:
 
 
 @dataclass(frozen=True)
+class InvoiceIdentity:
+    """Document identity used to look up possible duplicates before the insert."""
+
+    vendor_tax_code: str
+    invoice_no: str
+    invoice_template_code: str | None
+    invoice_series: str | None
+
+
+@dataclass(frozen=True)
 class CreateInvoiceData:
     invoice_no: str
     vendor_tax_code: str
@@ -145,7 +155,8 @@ class InvoiceRepository(Protocol):
     def create_invoice_matched_atomic(
         self,
         po_number: str | None,
-        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
+        identity: InvoiceIdentity,
+        decide: Callable[[PurchaseOrderSummary | None, list[int]], CreateInvoiceData],
         actor_role: str,
         request_id: str | None = None,
     ) -> tuple[InvoiceRecord, bool]: ...
@@ -306,6 +317,39 @@ def _append_approval_log(
             Jsonb(snapshot),
         ),
     )
+
+
+# Same vendor + number, not REJECTED, and not provably a different document: for template
+# and series each, the values are equal or one side is NULL. Exact identity matches are left
+# to the unique index (409 DUPLICATE_INVOICE).
+_POSSIBLE_DUPLICATES_SQL = """
+        SELECT id FROM invoices
+        WHERE vendor_tax_code = %(vendor)s
+          AND invoice_no = %(invoice_no)s
+          AND status <> 'REJECTED'
+          AND (invoice_template_code IS NULL OR %(template)s::text IS NULL
+               OR invoice_template_code = %(template)s)
+          AND (invoice_series IS NULL OR %(series)s::text IS NULL
+               OR invoice_series = %(series)s)
+          AND NOT (invoice_template_code IS NOT DISTINCT FROM %(template)s::text
+                   AND invoice_series IS NOT DISTINCT FROM %(series)s::text)
+        ORDER BY id
+"""
+
+
+def _find_possible_duplicate_ids(
+    conn: psycopg.Connection[dict[str, Any]], identity: InvoiceIdentity
+) -> list[int]:
+    rows = conn.execute(
+        _POSSIBLE_DUPLICATES_SQL,
+        {
+            "vendor": identity.vendor_tax_code,
+            "invoice_no": identity.invoice_no,
+            "template": identity.invoice_template_code,
+            "series": identity.invoice_series,
+        },
+    ).fetchall()
+    return [int(r["id"]) for r in rows]
 
 
 _INSERT_INVOICE_SQL = """
@@ -563,7 +607,8 @@ class PostgresInvoiceRepository:
     def create_invoice_matched_atomic(
         self,
         po_number: str | None,
-        decide: Callable[[PurchaseOrderSummary | None], CreateInvoiceData],
+        identity: InvoiceIdentity,
+        decide: Callable[[PurchaseOrderSummary | None, list[int]], CreateInvoiceData],
         actor_role: str,
         request_id: str | None = None,
     ) -> tuple[InvoiceRecord, bool]:
@@ -574,6 +619,12 @@ class PostgresInvoiceRepository:
         COMMITTED the summary query runs after the lock is granted and therefore sees invoices
         committed while this transaction waited. The lock does not block FK checks
         (`FOR KEY SHARE`) from unrelated inserts such as goods receipts.
+
+        It also passes `decide` the ids of possible duplicates (same vendor + number, VN
+        identity missing on one side). Known gap: that lookup is not serialized, so two
+        concurrent inserts of the same vendor + number, one with and one without
+        template/series, against different POs (or no PO) can both miss each other. Rare and
+        accepted; exact identity duplicates are still blocked by the unique index.
         """
         with self._db.transaction() as conn:
             po: PurchaseOrderSummary | None = None
@@ -583,7 +634,7 @@ class PostgresInvoiceRepository:
                     (po_number,),
                 )
                 po = self._po_summary_on(conn, po_number)
-            data = decide(po)
+            data = decide(po, _find_possible_duplicate_ids(conn, identity))
             return _insert_invoice_with_audit(
                 conn, data, actor_role=actor_role, request_id=request_id
             )

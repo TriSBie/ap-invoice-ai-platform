@@ -20,6 +20,7 @@ from finance_ai_lab.modules.finance_ap.repository import (
     ApprovalLogRecord,
     CreateInvoiceData,
     ErpOutboxRecord,
+    InvoiceIdentity,
     InvoiceRecord,
     InvoiceRepository,
     PurchaseOrderSummary,
@@ -245,7 +246,9 @@ class FinanceAPService:
                     http_status=422,
                 )
 
-        def decide(po: PurchaseOrderSummary | None) -> CreateInvoiceData:
+        def decide(
+            po: PurchaseOrderSummary | None, possible_duplicate_ids: list[int]
+        ) -> CreateInvoiceData:
             # Called by the repository inside the insert transaction while the PO row is
             # locked, so the cumulative billed totals cannot go stale between read and write.
             discrepancies = list(math_res.discrepancies)
@@ -269,9 +272,19 @@ class FinanceAPService:
                 else:
                     match_status = "MATCHED"
 
+            # Same vendor + number where template/series is missing on one side: possibly the
+            # same document read twice, so never auto-validate (Zero Duplicate Payments).
+            for dup_id in possible_duplicate_ids:
+                discrepancies.append(
+                    f"Possible duplicate of invoice #{dup_id} "
+                    "(same vendor and number, missing template/series)"
+                )
+
             final_status = (
                 InvoiceReviewStatus.AUTO_VALIDATED.value
-                if math_res.is_valid_math and match_status == "MATCHED"
+                if math_res.is_valid_math
+                and match_status == "MATCHED"
+                and not possible_duplicate_ids
                 else InvoiceReviewStatus.NEEDS_FINANCE_REVIEW.value
             )
 
@@ -303,6 +316,12 @@ class FinanceAPService:
 
         return repo.create_invoice_matched_atomic(
             po_number=payload.po_number,
+            identity=InvoiceIdentity(
+                vendor_tax_code=payload.vendor_tax_code,
+                invoice_no=payload.invoice_no,
+                invoice_template_code=payload.invoice_template_code,
+                invoice_series=payload.invoice_series,
+            ),
             decide=decide,
             actor_role=actor.role.value,
             request_id=request_id,

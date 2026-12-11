@@ -356,6 +356,96 @@ def test_invoice_without_vn_identity_still_dedupes_on_vendor_and_number(
     assert second.json()["error"]["code"] == "DUPLICATE_INVOICE"
 
 
+_PARTIAL_ID_VENDOR = "0305550199"
+
+
+def _seed_received_vnd_po() -> str:
+    """Own OPEN PO + full GRN, so a clean invoice against it would be AUTO_VALIDATED."""
+    po_number = f"PO-API-TEST-{uuid.uuid4().hex[:8]}"
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO purchase_orders (
+                    po_number, vendor_tax_code, vendor_name, cost_center,
+                    currency, ordered_subtotal, ordered_qty, status
+                ) VALUES (%s, %s, 'Partial identity vendor', 'CC-TEST', 'VND', 10000000, 10, 'OPEN')
+                RETURNING id
+                """,
+                (po_number, _PARTIAL_ID_VENDOR),
+            ).fetchone()
+            assert row is not None
+            conn.execute(
+                """
+                INSERT INTO goods_receipts (grn_number, po_id, received_qty, received_amount)
+                VALUES (%s, %s, 10, 10000000)
+                """,
+                (f"GRN-{po_number}", row["id"]),
+            )
+    finally:
+        db.close()
+    return po_number
+
+
+def _post_po_invoice(
+    db_client: TestClient, po_number: str, invoice_no: str, series: str | None, idem: str
+) -> dict[str, Any]:
+    payload = _vn_einvoice_payload(invoice_no, series or "C26TAA")
+    payload["vendor_tax_code"] = _PARTIAL_ID_VENDOR
+    payload["po_number"] = po_number
+    if series is None:
+        del payload["invoice_template_code"]
+        del payload["invoice_series"]
+    res = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem),
+        json=payload,
+    )
+    assert res.status_code == 201, res.text
+    body: dict[str, Any] = res.json()
+    return body
+
+
+@pytest.mark.parametrize(
+    ("first_series", "second_series"),
+    [(None, "C26TAA"), ("C26TAA", None)],
+    ids=["no-series-then-series", "series-then-no-series"],
+)
+def test_partial_vn_identity_is_flagged_as_possible_duplicate(
+    db_client: TestClient, first_series: str | None, second_series: str | None
+) -> None:
+    """Same paper invoice scanned twice, series read only once: must not auto-validate twice.
+
+    The unique index cannot catch it ('' != 'C26TAA'), so the second one is created but
+    forced into Finance review with a discrepancy naming the first invoice.
+    """
+    po_number = _seed_received_vnd_po()
+    invoice_no = f"INV-API-TEST-PD-{uuid.uuid4().hex[:8]}"
+
+    first = _post_po_invoice(db_client, po_number, invoice_no, first_series, f"idem-{invoice_no}-1")
+    assert first["status"] == "AUTO_VALIDATED", first["discrepancies"]
+
+    second = _post_po_invoice(
+        db_client, po_number, invoice_no, second_series, f"idem-{invoice_no}-2"
+    )
+    assert second["match_status"] == "MATCHED"
+    assert second["status"] == "NEEDS_FINANCE_REVIEW"
+    assert any(
+        f"Possible duplicate of invoice #{first['id']}" in d for d in second["discrepancies"]
+    ), second["discrepancies"]
+
+
+def test_distinct_vn_series_with_same_number_are_not_flagged(db_client: TestClient) -> None:
+    po_number = _seed_received_vnd_po()
+    invoice_no = f"INV-API-TEST-PD-{uuid.uuid4().hex[:8]}"
+    for i, series in enumerate(("C25TAA", "C26TAA")):
+        body = _post_po_invoice(db_client, po_number, invoice_no, series, f"idem-{invoice_no}-{i}")
+        assert body["status"] == "AUTO_VALIDATED", body["discrepancies"]
+        assert not any("Possible duplicate" in d for d in body["discrepancies"])
+
+
 def test_db_endpoint_without_database_url_returns_503(
     client: TestClient, maker_headers: dict[str, str]
 ) -> None:
