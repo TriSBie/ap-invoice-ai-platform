@@ -97,6 +97,17 @@ def test_intake_workflow_structure_and_required_nodes() -> None:
     assert "NEEDS_FINANCE_REVIEW" in switch_serialized
     assert "MANUAL_ENTRY" in switch_serialized
 
+    # Each ledger-status rule must route on the real 3-way-match result (linked_invoice_status),
+    # not only on the stateless math preview.
+    rules = switch_nodes[0]["parameters"]["rules"]["values"]
+    for outcome in ("AUTO_VALIDATED", "NEEDS_FINANCE_REVIEW"):
+        rule = next(r for r in rules if outcome in json.dumps(r))
+        status_conditions = [
+            c for c in rule["conditions"]["conditions"] if c["rightValue"] == outcome
+        ]
+        assert len(status_conditions) == 1
+        assert "linked_invoice_status" in status_conditions[0]["leftValue"]
+
     assert len(respond_nodes) == 1
     response_body = str(respond_nodes[0]["parameters"]["responseBody"])
     for expected_key in (
