@@ -726,6 +726,9 @@ class PostgresInvoiceRepository:
         reason: str,
         request_id: str | None = None,
     ) -> InvoiceRecord:
+        # SoD deliberately applies to approval only (PRD: a CHECKER approves only invoices created
+        # by someone else). Rejecting moves money nowhere: the invoice leaves the payable queue
+        # and stops consuming PO budget, so its creator may withdraw it.
         with self._db.transaction() as conn:
             current = _load_modifiable_invoice(
                 conn,

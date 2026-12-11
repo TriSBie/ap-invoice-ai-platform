@@ -566,6 +566,74 @@ def test_postgres_outbox_fencing_blocks_stale_worker_overwrite(
         db.close()
 
 
+def test_fencing_blocks_stale_worker_while_new_owner_is_still_processing(
+    erp_app_client: tuple[FastAPI, TestClient],
+) -> None:
+    """Worker A's lease expired and worker B re-claimed the row (attempts=2, still PROCESSING).
+    A finishing late must not mark it SENT or FAILED: only `attempts` tells A and B apart,
+    because the status is PROCESSING for both.
+    """
+    _app, tc = erp_app_client
+    suffix = uuid.uuid4().hex[:8]
+    inv_id = _submit_and_approve_invoice(tc, suffix)
+
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        repo = PostgresErpOutboxRepository(db)
+        row_a = next(r for r in repo.claim_pending_batch(limit=50) if r.aggregate_id == inv_id)
+        assert row_a.attempts == 1
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE erp_outbox SET next_retry_at = NOW() - INTERVAL '1 second' WHERE id = %s",
+                (row_a.id,),
+            )
+        row_b = next(r for r in repo.claim_pending_batch(limit=50) if r.id == row_a.id)
+        assert row_b.attempts == 2
+
+        with pytest.raises(ConflictError) as sent_exc:
+            repo.mark_sent_and_post_invoice(
+                outbox_id=row_a.id,
+                invoice_id=inv_id,
+                external_erp_ref="SAP-AP-STALE",
+                actor_id="svc-worker-a",
+                actor_role="ADMIN",
+                expected_attempts=1,
+            )
+        assert sent_exc.value.code == "OUTBOX_LEASE_LOST"
+        with pytest.raises(ConflictError) as failed_exc:
+            repo.mark_failed_with_backoff(
+                outbox_id=row_a.id,
+                error_message="Stale worker timeout",
+                backoff_seconds=30,
+                expected_attempts=1,
+            )
+        assert failed_exc.value.code == "OUTBOX_LEASE_LOST"
+
+        with db.connection() as conn:
+            state = conn.execute(
+                "SELECT status, attempts, external_erp_ref FROM erp_outbox WHERE id = %s",
+                (row_a.id,),
+            ).fetchone()
+        assert state is not None
+        assert (state["status"], state["attempts"], state["external_erp_ref"]) == (
+            "PROCESSING",
+            2,
+            None,
+        )
+
+        repo.mark_sent_and_post_invoice(
+            outbox_id=row_b.id,
+            invoice_id=inv_id,
+            external_erp_ref=f"SAP-AP-{inv_id:06d}",
+            actor_id="svc-worker-b",
+            actor_role="ADMIN",
+            expected_attempts=2,
+        )
+    finally:
+        db.close()
+
+
 def test_postgres_statement_timeout_maps_to_503_service_unavailable() -> None:
     """Verifies Database sets parameterized statement_timeout and maps QueryCanceled -> 503."""
     probe = Database(TEST_DSN, statement_timeout_ms=100, min_size=1, max_size=2)

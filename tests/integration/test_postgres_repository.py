@@ -1,3 +1,4 @@
+import threading
 import uuid
 from collections.abc import Iterator
 from decimal import Decimal
@@ -8,6 +9,7 @@ import pytest
 from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.exceptions import ConflictError, ForbiddenActionError
+from finance_ai_lab.modules.finance_ap import repository as ap_repository
 from finance_ai_lab.modules.finance_ap.repository import (
     CreateInvoiceData,
     PostgresInvoiceRepository,
@@ -222,3 +224,57 @@ def test_approval_logs_are_append_only_except_explicit_purge(
             purged = conn.execute("DELETE FROM approval_logs WHERE invoice_id = %s", (created.id,))
             assert purged.rowcount == 1
         assert conn.execute(select_logs, (created.id,)).fetchall() == []
+
+
+def test_concurrent_approvals_of_one_invoice_commit_exactly_once(
+    pg_repo: PostgresInvoiceRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two checkers approve the same version at the same moment. Both pass the in-memory
+    checks (forced by a barrier after the read); the guarded UPDATE must let only one commit,
+    so the invoice gets one APPROVED audit row and one outbox row.
+    """
+    suffix = uuid.uuid4().hex[:8]
+    created, _ = pg_repo.create_invoice_with_audit(
+        _sample_create_data(suffix=suffix, idempotency_key=f"idem-cc-{suffix}", po_number=None),
+        actor_role="MAKER",
+    )
+    barrier = threading.Barrier(2)
+    original_load = ap_repository._load_modifiable_invoice
+
+    def load_then_wait(*args: object, **kwargs: object) -> object:
+        current = original_load(*args, **kwargs)  # type: ignore[arg-type]
+        barrier.wait(timeout=10)
+        return current
+
+    monkeypatch.setattr(ap_repository, "_load_modifiable_invoice", load_then_wait)
+    outcomes: list[str] = []
+
+    def approve(checker: str) -> None:
+        try:
+            pg_repo.approve_invoice_atomic(
+                invoice_id=created.id,
+                expected_version=1,
+                actor_id=checker,
+                actor_role="CHECKER",
+            )
+            outcomes.append("approved")
+        except ConflictError as exc:
+            outcomes.append(exc.code)
+
+    threads = [threading.Thread(target=approve, args=(f"u-checker-{n}",)) for n in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert sorted(outcomes) == ["INVOICE_VERSION_CONFLICT", "approved"]
+    with psycopg.connect(TEST_DSN) as conn:
+        approved_logs = conn.execute(
+            "SELECT COUNT(*) FROM approval_logs WHERE invoice_id = %s AND action = 'APPROVED'",
+            (created.id,),
+        ).fetchone()
+        outbox_rows = conn.execute(
+            "SELECT COUNT(*) FROM erp_outbox WHERE aggregate_id = %s", (created.id,)
+        ).fetchone()
+    assert approved_logs is not None and approved_logs[0] == 1
+    assert outbox_rows is not None and outbox_rows[0] == 1
