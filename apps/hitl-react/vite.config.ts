@@ -2,9 +2,9 @@ import { fileURLToPath, URL } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// The browser always calls same-origin /api; the dev/preview server forwards it to FastAPI,
-// so the backend needs no CORS rule and the API key never travels to a third origin.
-const apiProxyTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:8000";
+// The browser only talks to its own origin. /api and /auth go to the portal BFF, which holds the
+// session (Redis) and the FastAPI key; no CORS rule anywhere, no secret in the browser.
+const bffTarget = process.env.BFF_PROXY_TARGET ?? "http://127.0.0.1:3000";
 
 export default defineConfig({
   plugins: [react()],
@@ -14,7 +14,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { "/api": { target: apiProxyTarget } },
+    proxy: { "/api": { target: bffTarget }, "/auth": { target: bffTarget } },
   },
   test: {
     environment: "jsdom",

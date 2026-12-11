@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigation } from "react-router";
 import { ERP_VIEWER_ROLES } from "@/features/erp";
-import { useActor } from "@/features/session";
+import { useActor, useLogoutMutation } from "@/features/session";
 import { PORTAL_ROLES, signedOut, type ActorRole } from "@/shared/session";
 import { useAppDispatch } from "./hooks";
 import styles from "./AppLayout.module.css";
@@ -22,6 +22,17 @@ export function AppLayout() {
   const actor = useActor();
   const dispatch = useAppDispatch();
   const isNavigating = useNavigation().state !== "idle";
+  const [logout, { isLoading: isSigningOut, isError: signOutFailed }] = useLogoutMutation();
+
+  async function handleSignOut() {
+    try {
+      // Server first: clearing only this tab would leave a valid session in Redis.
+      await logout().unwrap();
+      dispatch(signedOut());
+    } catch {
+      // Stay signed in and say so; the user can retry.
+    }
+  }
 
   return (
     <div className={styles.shell}>
@@ -35,10 +46,11 @@ export function AppLayout() {
           ))}
         </nav>
         <div className={styles.actor}>
-          <span className="mono">
-            {actor.actorId} · {actor.role}
+          <span>
+            {actor.displayName} <span className="mono muted">· {actor.role}</span>
           </span>
-          <button type="button" onClick={() => dispatch(signedOut())}>
+          {signOutFailed && <span role="alert">Đăng xuất thất bại, thử lại.</span>}
+          <button type="button" onClick={() => void handleSignOut()} disabled={isSigningOut}>
             Đăng xuất
           </button>
         </div>

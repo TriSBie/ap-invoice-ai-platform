@@ -3,7 +3,7 @@ import type { Session } from "./session";
 
 export interface SessionState {
   current: Session | null;
-  /** Why the last session ended without the user asking (e.g. the API answered 401). */
+  /** Why the last session ended without the user asking (e.g. it expired and the BFF answered 401). */
   notice: string | null;
 }
 

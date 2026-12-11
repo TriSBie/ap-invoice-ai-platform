@@ -17,6 +17,21 @@ services:
       timeout: 3s
       retries: 10
 
+  # Session store của Portal BFF (apps/portal-bff). Không persist: mất Redis chỉ làm
+  # người dùng đăng nhập lại, không mất dữ liệu nghiệp vụ.
+  redis:
+    image: redis:8-alpine
+    container_name: finance-ai-lab-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   migrate:
     build: .
     container_name: finance-ai-lab-migrate
@@ -79,6 +94,34 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Portal = NestJS BFF + bản build React, chung một origin: http://127.0.0.1:3000
+  # Cần thêm SESSION_SECRET (>= 32 ký tự) vào .env; PORTAL_API_KEY dùng chung với api.
+  portal:
+    build:
+      context: ./apps
+      dockerfile: portal-bff/Dockerfile
+    container_name: finance-ai-lab-portal
+    restart: unless-stopped
+    profiles:
+      - full
+    env_file:
+      - .env
+    environment:
+      UPSTREAM_API_URL: http://api:8000
+      REDIS_URL: redis://redis:6379/0
+      PORTAL_USERS_FILE: config/dev-users.json
+      # Lab chạy http thuần. Production đặt TLS phía trước và giữ mặc định
+      # NODE_ENV=production (config khi đó bắt buộc COOKIE_SECURE=true).
+      NODE_ENV: development
+      COOKIE_SECURE: "false"
+    ports:
+      - "3000:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
 
 volumes:
   pg_data:

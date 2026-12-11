@@ -1,16 +1,11 @@
-import { useState, type SubmitEvent } from "react";
+import type { SubmitEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
-import {
-  isActorRole,
-  isSession,
-  MIN_API_KEY_LENGTH,
-  PORTAL_ROLES,
-  selectSession,
-  selectSessionNotice,
-  signedIn,
-} from "@/shared/session";
+import { toApiError } from "@/shared/api/apiError";
+import { selectSessionNotice, signedIn } from "@/shared/session";
 import { Alert } from "@/shared/ui/Alert";
+import { ApiErrorAlert } from "@/shared/ui/ApiErrorAlert";
+import { useLoginMutation } from "./authApi";
 
 const DEFAULT_REDIRECT = "/invoices";
 
@@ -22,73 +17,69 @@ function redirectTarget(state: unknown): string {
     : DEFAULT_REDIRECT;
 }
 
+function textField(form: FormData, name: string): string {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+}
+
 export function SessionPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
-  const current = useAppSelector(selectSession);
   const notice = useAppSelector(selectSessionNotice);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [login, { isLoading, error }] = useLoginMutation();
+  const wrongCredentials = error !== undefined && toApiError(error).status === 401;
 
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const field = (name: string) => {
-      const value = form.get(name);
-      return typeof value === "string" ? value.trim() : "";
+    const credentials = {
+      username: textField(form, "username").trim().toLowerCase(),
+      password: textField(form, "password"),
     };
-    const role = field("role");
-    const session = { apiKey: field("apiKey"), actorId: field("actorId"), role };
-    if (!isActorRole(role) || !isSession(session)) {
-      setFormError(
-        `Khóa API cần tối thiểu ${String(MIN_API_KEY_LENGTH)} ký tự; Actor ID gồm chữ, số và . _ : @ - (tối đa 64 ký tự).`,
-      );
-      return;
+    try {
+      const session = await login(credentials).unwrap();
+      dispatch(signedIn(session));
+      void navigate(redirectTarget(location.state), { replace: true });
+    } catch {
+      // The mutation's error state renders below.
     }
-    dispatch(signedIn(session));
-    void navigate(redirectTarget(location.state), { replace: true });
   }
 
   return (
     <div className="centered-page">
-      <form className="card" onSubmit={handleSubmit} aria-labelledby="session-title">
+      <form
+        className="card"
+        onSubmit={(event) => void handleSubmit(event)}
+        aria-labelledby="session-title"
+      >
         <h1 id="session-title">Đăng nhập cổng duyệt AP</h1>
-        {notice && (
-          <Alert tone="warning" title="Phiên trước đã bị từ chối">
+        {notice && !error && (
+          <Alert tone="warning" title="Phiên đăng nhập đã kết thúc">
             {notice}
           </Alert>
         )}
-        {formError && <Alert tone="danger" title={formError} />}
+        {wrongCredentials && <Alert tone="danger" title="Sai tên đăng nhập hoặc mật khẩu." />}
+        {error && !wrongCredentials && <ApiErrorAlert error={error} />}
         <label>
-          Portal API key
+          Tên đăng nhập
+          <input name="username" autoComplete="username" required maxLength={64} />
+        </label>
+        <label>
+          Mật khẩu
           <input
-            name="apiKey"
+            name="password"
             type="password"
-            autoComplete="off"
+            autoComplete="current-password"
             required
-            minLength={MIN_API_KEY_LENGTH}
+            maxLength={256}
           />
         </label>
-        <label>
-          Actor ID
-          <input name="actorId" required maxLength={64} defaultValue={current?.actorId ?? ""} />
-        </label>
-        <label>
-          Vai trò
-          <select name="role" defaultValue={current?.role ?? "CHECKER"}>
-            {PORTAL_ROLES.map((role) => (
-              <option key={role} value={role}>
-                {role}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="submit" data-variant="primary">
-          Vào cổng duyệt
+        <button type="submit" data-variant="primary" disabled={isLoading}>
+          {isLoading ? "Đang đăng nhập…" : "Đăng nhập"}
         </button>
         <span className="muted">
-          Khóa chỉ nằm trong sessionStorage của tab này. Bản production thay bằng đăng nhập
-          SSO/OIDC.
+          Phiên nằm trong cookie httpOnly do máy chủ portal quản lý; trình duyệt không giữ khóa API.
         </span>
       </form>
     </div>

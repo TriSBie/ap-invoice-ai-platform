@@ -98,3 +98,43 @@ jobs:
 
       - name: Lint, format, test, typecheck and build
         run: npm run check
+
+  portal-bff:
+    name: Portal BFF gates (eslint, prettier, tsc, vitest + Redis, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/portal-bff
+
+    # e2e tests use a real Redis session store (fail-closed behaviour is part of the contract).
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - "6379:6379"
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/portal-bff/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci
+
+      - name: Lint, format, typecheck, test and build
+        run: npm run check

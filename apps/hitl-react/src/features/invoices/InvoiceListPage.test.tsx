@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { selectSession, selectSessionNotice } from "@/shared/session";
-import { buildInvoice, checkerSession, errorEnvelope } from "@/test/fixtures";
+import { buildInvoice, errorEnvelope } from "@/test/fixtures";
 import { renderRoute } from "@/test/renderRoute";
 import { server } from "@/test/server";
 import { InvoiceListPage } from "./InvoiceListPage";
@@ -10,7 +10,7 @@ import { InvoiceListPage } from "./InvoiceListPage";
 const LIST_URL = "/api/v1/finance-ap/invoices";
 
 describe("InvoiceListPage", () => {
-  it("sends the portal credentials and the status filter taken from the URL", async () => {
+  it("sends no credentials of its own and takes the status filter from the URL", async () => {
     let captured: Request | undefined;
     server.use(
       http.get(LIST_URL, ({ request }) => {
@@ -25,19 +25,20 @@ describe("InvoiceListPage", () => {
     });
 
     expect(await screen.findByRole("link", { name: "INV-2026-0042" })).toBeInTheDocument();
-    expect(captured?.headers.get("X-API-Key")).toBe(checkerSession.apiKey);
-    expect(captured?.headers.get("X-Actor-Id")).toBe(checkerSession.actorId);
-    expect(captured?.headers.get("X-Actor-Role")).toBe("CHECKER");
+    // Identity is added by the BFF from the session cookie; the page must not send any.
+    expect(captured?.headers.get("X-API-Key")).toBeNull();
+    expect(captured?.headers.get("X-Actor-Id")).toBeNull();
+    expect(captured?.headers.get("X-Portal-CSRF")).toBe("1");
     expect(captured?.headers.get("X-Request-ID")).toMatch(/^[0-9a-f-]{36}$/);
     const query = new URL(captured?.url ?? "").searchParams;
     expect(query.get("status")).toBe("NEEDS_FINANCE_REVIEW");
     expect(query.get("offset")).toBe("50");
   });
 
-  it("ends the session and returns to sign-in when the API rejects the key (401)", async () => {
+  it("ends the session and returns to sign-in when the BFF session expired (401)", async () => {
     server.use(
       http.get(LIST_URL, () =>
-        HttpResponse.json(errorEnvelope("UNAUTHORIZED_API_KEY", "Invalid or missing X-API-Key"), {
+        HttpResponse.json(errorEnvelope("UNAUTHENTICATED", "Sign in to continue"), {
           status: 401,
         }),
       ),
@@ -50,6 +51,6 @@ describe("InvoiceListPage", () => {
 
     expect(await screen.findByText("SIGN-IN PAGE")).toBeInTheDocument();
     expect(selectSession(store.getState())).toBeNull();
-    expect(selectSessionNotice(store.getState())).toBe("Invalid or missing X-API-Key");
+    expect(selectSessionNotice(store.getState())).toBe("Sign in to continue");
   });
 });

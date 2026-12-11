@@ -4,7 +4,13 @@
 flowchart LR
   subgraph External["External / Automation Zone"]
     Mail["Email / Webhook Upload"] --> N8N["n8n Workflow Engine"]
-    Human["Maker / Checker / Admin"] --> HITL["Portal /hitl (và app React đang làm)"]
+    Human["Maker / Checker / Admin"] --> Browser["Browser: React portal (apps/hitl-react)"]
+  end
+
+  subgraph Portal["Portal BFF (apps/portal-bff · NestJS)"]
+    BFF["Login + session cookie + /api/v1 proxy"]
+    RDS[("Redis: sessions")]
+    BFF --> RDS
   end
 
   subgraph App["finance-ai-lab (Modular Monolith · FastAPI)"]
@@ -26,7 +32,8 @@ flowchart LR
   end
 
   N8N -->|"HTTPS + X-API-Key (N8N_BOT)"| MW
-  HITL -->|"PORTAL key + X-Actor-* (ADR-002: session cookie)"| MW
+  Browser -->|"Same origin, httpOnly cookie + X-Portal-CSRF"| BFF
+  BFF -->|"PORTAL key + X-Actor-* from session"| MW
   AI -->|"httpx timeout + schema"| LLM
   AP --> PG
   ERP --> PG
@@ -35,7 +42,7 @@ flowchart LR
 ```
 
 ## Trust Boundaries
-1. **n8n / Portal → FastAPI:** Mỗi client có API key riêng (`N8N_API_KEY`, `PORTAL_API_KEY`), so sánh constant-time trên bytes (`hmac.compare_digest`). **Key quyết định danh tính, không phải header:** key n8n luôn là `svc-n8n` / `N8N_BOT`, nên n8n không thể tự khai `CHECKER` để duyệt. Portal chuyển tiếp `X-Actor-Id` / `X-Actor-Role` cho `MAKER` / `CHECKER` / `ADMIN`. **Giới hạn hiện tại:** lab chưa có bước đăng nhập, danh tính Portal là tự khai, nên ai giữ portal key có thể đóng hai vai Maker/Checker. ADR-002 (Proposed) thay bằng session cookie `HttpOnly` có chữ ký, server lấy actor từ session; production nâng tiếp lên OIDC.
+1. **n8n / Portal → FastAPI:** Mỗi client có API key riêng (`N8N_API_KEY`, `PORTAL_API_KEY`), so sánh constant-time trên bytes (`hmac.compare_digest`). **Key quyết định danh tính, không phải header:** key n8n luôn là `svc-n8n` / `N8N_BOT`, nên n8n không thể tự khai `CHECKER` để duyệt. Chỉ Portal BFF (`apps/portal-bff`, ADR-003) giữ `PORTAL_API_KEY`: người dùng đăng nhập ở BFF, phiên nằm trong Redis, BFF tự gắn `X-Actor-Id` / `X-Actor-Role` từ phiên và bỏ mọi header danh tính do trình duyệt gửi. **Giới hạn còn lại:** FastAPI vẫn tin header actor đi kèm portal key, nên key đó không được lộ ra ngoài BFF; production nâng lên token OIDC có chữ ký. (ADR-002, Proposed, đề xuất đặt phiên ngay trong FastAPI; hai phương án cần chốt một.)
 2. **LLM/OCR → Finance Domain:** Đầu ra AI được xem là **untrusted input** — bắt buộc đi qua Pydantic Schema (`extra="forbid"`) và tầng Deterministic Finance Validator trước khi lưu. Cổng tự động dùng **effective confidence**: điểm LLM tự báo bị hạ về 0 khi các phép cộng (subtotal − chiết khấu + VAT = tổng; tổng dòng hàng = subtotal) hoặc luật domain không đạt, vì LLM có thể đọc sai số mà vẫn tự báo 0.97.
 3. **Finance Domain → ERP:** Không gọi HTTP ERP trong DB transaction; ghi vào bảng `erp_outbox` để worker đồng bộ có retry & đối soát. Claim đặt lease 300s; ghi kết quả có fencing theo `attempts`; dòng kẹt `PROCESSING` ở lần thử cuối chuyển `FAILED` ("ERP outcome unknown") thay vì gửi lại mù. Trần thử lại là `ERP_OUTBOX_MAX_ATTEMPTS`, dùng chung cho API và worker.
 

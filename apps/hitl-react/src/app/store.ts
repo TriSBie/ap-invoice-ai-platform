@@ -1,6 +1,6 @@
 import { combineSlices, configureStore, createListenerMiddleware, isAnyOf } from "@reduxjs/toolkit";
 import { baseApi } from "@/shared/api/baseApi";
-import { saveSession, sessionRejected, sessionSlice, signedIn, signedOut } from "@/shared/session";
+import { sessionRejected, sessionSlice, signedIn, signedOut } from "@/shared/session";
 
 const rootReducer = combineSlices(sessionSlice, baseApi);
 export type RootState = ReturnType<typeof rootReducer>;
@@ -11,7 +11,6 @@ export function setupStore(preloadedState?: Partial<RootState>) {
   sessionEffects.startListening.withTypes<RootState>()({
     matcher: isAnyOf(signedIn, signedOut, sessionRejected),
     effect: (_action, listenerApi) => {
-      saveSession(listenerApi.getState().session.current);
       // A new or ended session must never see the previous actor's cached ledger data.
       listenerApi.dispatch(baseApi.util.resetApiState());
     },

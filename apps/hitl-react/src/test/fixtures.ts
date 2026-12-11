@@ -4,12 +4,16 @@ import type { Session } from "@/shared/session";
 type Schemas = components["schemas"];
 
 export const checkerSession: Session = {
-  apiKey: "portal-test-key-0123456789abcdefghij",
   actorId: "u-checker-01",
   role: "CHECKER",
+  displayName: "Trần Bình",
 };
 
-export const makerSession: Session = { ...checkerSession, actorId: "u-maker-01", role: "MAKER" };
+export const makerSession: Session = {
+  actorId: "u-maker-01",
+  role: "MAKER",
+  displayName: "Nguyễn An",
+};
 
 export function buildInvoice(
   overrides: Partial<Schemas["InvoiceDTO"]> = {},

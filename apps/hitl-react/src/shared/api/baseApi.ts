@@ -11,30 +11,31 @@ import { toApiError } from "./apiError";
 // Absolute same-origin URL: identical to "/api/v1" in the browser, and also valid for Node's
 // fetch in tests (a relative Request URL throws there).
 const API_BASE_URL = `${window.location.origin}/api/v1`;
+/** BFF login/logout/me live next to /api, outside the versioned business API. */
+export const AUTH_BASE_URL = `${window.location.origin}/auth`;
 
 const rawBaseQuery = fetchBaseQuery({
   baseUrl: API_BASE_URL,
-  prepareHeaders: (headers, { getState }) => {
-    const session = selectSession(getState() as SessionRootState);
-    if (session) {
-      headers.set("X-API-Key", session.apiKey);
-      headers.set("X-Actor-Id", session.actorId);
-      headers.set("X-Actor-Role", session.role);
-    }
-    // Correlates a UI action with backend logs and the error envelope's request_id.
+  // No credentials here: the BFF session cookie (httpOnly, same origin) is sent by the browser,
+  // and the BFF adds the API key and actor headers on its side.
+  prepareHeaders: (headers) => {
+    // Correlates a UI action with BFF/backend logs and the error envelope's request_id.
     headers.set("X-Request-ID", crypto.randomUUID());
+    // The BFF refuses state-changing requests without it (CSRF defence next to SameSite=Strict).
+    headers.set("X-Portal-CSRF", "1");
     return headers;
   },
 });
 
-/** A 401 means the key or actor headers are no longer accepted: end the session once, here. */
+/** A 401 while signed in means the BFF session expired or was revoked: end it once, here. */
 const baseQueryWithSessionGuard: BaseQueryFn<
   string | FetchArgs,
   unknown,
   FetchBaseQueryError
 > = async (args, api, extraOptions) => {
   const result = await rawBaseQuery(args, api, extraOptions);
-  if (result.error?.status === 401) {
+  // Signed out (e.g. a wrong password on the login form), a 401 is an ordinary error.
+  if (result.error?.status === 401 && selectSession(api.getState() as SessionRootState)) {
     api.dispatch(sessionRejected(toApiError(result.error).message));
   }
   return result;

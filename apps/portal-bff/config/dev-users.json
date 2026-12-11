@@ -1,0 +1,32 @@
+{
+  "users": [
+    {
+      "username": "maker.an",
+      "actorId": "maker.an",
+      "role": "MAKER",
+      "displayName": "Nguyễn An",
+      "passwordHash": "scrypt$32768$8$3$mstb6bbVIX8-xqVyTOybZw$9xAhGlW71kADNG64Z2EYAvBMGHL-KCA5Va_0ku_jBvE"
+    },
+    {
+      "username": "checker.binh",
+      "actorId": "checker.binh",
+      "role": "CHECKER",
+      "displayName": "Trần Bình",
+      "passwordHash": "scrypt$32768$8$3$-VvG_6nuLvK4ajoEdb4L-Q$I7cvCPHoh4VDQ_Yj83eCmEreQpbr8RK8tzIDFP99bcY"
+    },
+    {
+      "username": "checker.chi",
+      "actorId": "checker.chi",
+      "role": "CHECKER",
+      "displayName": "Lê Chi",
+      "passwordHash": "scrypt$32768$8$3$uIzUHSPEm2Hd8zOPautsQA$ALJZS6zR-XdCt-c1bpY9t1t6qtIgQdgxPvQ5d6Nmeao"
+    },
+    {
+      "username": "admin.dung",
+      "actorId": "admin.dung",
+      "role": "ADMIN",
+      "displayName": "Phạm Dũng",
+      "passwordHash": "scrypt$32768$8$3$YR-XEPz7JLAEoc-uVBXfDw$--2sUar7W590PBraY9pgIUCqA1G-vtYU27ZD7E35HL4"
+    }
+  ]
+}
