@@ -53,7 +53,7 @@ docker compose up -d --force-recreate
 2. Chọn **Workflows -> Add Workflow -> Menu (`...`) -> Import from File**:
    - Import trước `ap-invoice-error-handler.workflow.json` và bấm **Save**.
    - Import tiếp `ap-invoice-intake.workflow.json`.
-3. Trong `PEB AP Invoice Intake -> FastAPI AI -> Alert`, mở **Settings -> Error Workflow**, chọn **PEB AP Invoice Error Handler**, bấm **Save** rồi bật **Active** (Production webhook `/webhook/ap-invoice-intake`).
+3. Trong `PEB AP Invoice Intake -> FastAPI AI -> Alert`, mở **Settings -> Error Workflow**, chọn **PEB AP Invoice Error Handler**, bấm **Save** rồi bật **Active** (Production webhook `/webhook/ap-invoice-intake`). Bước chọn qua UI này quan trọng: UI lưu **ID** của workflow lỗi vào settings. File JSON GitOps chỉ tham chiếu theo **tên** (`"PEB AP Invoice Error Handler"`) để tái tạo được trên instance khác; nếu import bằng CLI mà không chọn lại trong UI, n8n 3.x có thể báo Error Handler “not active” khi workflow intake lỗi.
 
 ---
 
@@ -110,3 +110,5 @@ Kết quả mong đợi: `ok: false`, `status: "MANUAL_ENTRY"`, `linked_invoice_
 - **`401 Unauthorized` từ FastAPI**: kiểm tra `FINANCE_N8N_API_KEY` trong `n8n-lab\.env` đã khớp 100% `N8N_API_KEY` trong `finance-ai-lab\.env` và đã `--force-recreate` container n8n.
 - **`ECONNREFUSED host.docker.internal:8000`**: FastAPI đang bind `127.0.0.1` thay vì `0.0.0.0`, hoặc chưa chạy.
 - **Test nhanh không bật Active**: đổi URL sang `/webhook-test/ap-invoice-intake` sau khi bấm **Listen for test event** trong editor n8n.
+- **`Calling Error Workflow ... is not active`**: settings `errorWorkflow` đang giữ dạng tên trong bản import CLI. Mở Settings của intake workflow, chọn lại Error Handler bằng UI (n8n lưu ID), Save và publish lại; trên instance đó cũng có thể sửa settings thành ID thật của workflow handler. Đừng sửa ID của một instance vào file GitOps dùng chung.
+- **`The item has no binary field 'file'`**: node Webhook đang đặt `binaryPropertyName` — trên n8n 3.x nhánh form multipart sẽ đổi tên binary thành `file0`. Field `file` trong multipart phải giữ nguyên tên (không đặt `binaryPropertyName`, cũng không bật `binaryData`), khớp với `inputDataFieldName` của node HTTP.

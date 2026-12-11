@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>PEB Finance AP — HITL Operations Console</title>
   <style>
     :root {
@@ -1848,6 +1849,8 @@
         extStatus: "",
         outboxStatus: "",
         invoices: [],
+        invoiceTotal: null,
+        reviewTotal: null,
         selectedInvoiceId: null,
         selectedInvoiceDetail: null,
         detailError: null,
@@ -2115,6 +2118,8 @@
         sessionStorage.removeItem(STORE_KEYS.actorId);
         sessionStorage.removeItem(STORE_KEYS.actorRole);
         state.invoices = [];
+        state.invoiceTotal = null;
+        state.reviewTotal = null;
         state.extractions = [];
         state.outbox = [];
         state.finops = null;
@@ -2146,6 +2151,19 @@
       }
 
       // Data loaders
+      // Badge totals must reflect the whole ledger, not the filtered list
+      // currently shown (state.invoices is queried with ?status=...).
+      async function loadInvoiceTotals() {
+        if (!state.session.apiKey) { state.invoiceTotal = null; state.reviewTotal = null; return; }
+        try {
+          const res = await apiFetch(API.invoices + "?limit=200", { headers: authHeaders() });
+          if (!res.ok) return;
+          const all = Array.isArray(res.data) ? res.data : [];
+          state.invoiceTotal = all.length;
+          state.reviewTotal = all.filter((i) => i.status === "NEEDS_FINANCE_REVIEW").length;
+        } catch (_) { /* keep null totals; badges fall back to the filtered list */ }
+      }
+
       async function loadInvoices() {
         if (!state.session.apiKey) { renderInvoices(); return; }
         const qs = new URLSearchParams({ limit: "100" });
@@ -2158,6 +2176,7 @@
           return;
         }
         state.invoices = Array.isArray(res.data) ? res.data : [];
+        await loadInvoiceTotals();
         updateBadges();
         renderInvoices();
         if (state.selectedInvoiceId) {
@@ -2237,9 +2256,9 @@
       }
 
       function updateBadges() {
-        const reviewCount = state.invoices.filter((i) => i.status === "NEEDS_FINANCE_REVIEW").length;
+        const reviewCount = state.reviewTotal ?? state.invoices.filter((i) => i.status === "NEEDS_FINANCE_REVIEW").length;
         $("badgeReview").textContent = String(reviewCount);
-        $("badgeInvoices").textContent = String(state.invoices.length);
+        $("badgeInvoices").textContent = String(state.invoiceTotal ?? state.invoices.length);
         const manualCount = state.extractions.filter((e) => e.status === "MANUAL_ENTRY").length;
         $("badgeManual").textContent = String(manualCount);
         $("badgeManual").className = "nav-badge" + (manualCount > 0 ? " warn" : "");
