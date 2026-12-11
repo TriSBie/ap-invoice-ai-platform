@@ -21,7 +21,10 @@ Hệ thống cần phục vụ đồng thời nhiều mảng nghiệp vụ (Fina
    - Handler chỉ chạy logic đồng bộ / CPU / DB driver sync dùng `def` (FastAPI đưa sang threadpool, không block Event Loop).
    - Handler thuần async non-blocking (như `httpx.AsyncClient`, `/health`) dùng `async def`.
 5. **Cổng chất lượng bắt buộc (CI Quality Gates):**
-   - Mọi thay đổi phải pass cả 3 cổng: `ruff check`, `mypy --strict`, `pytest` (tách `tests/unit` và `tests/integration`).
+   - Mọi thay đổi phải pass cả 4 cổng qua `scripts/check.ps1` (và GitHub Actions `.github/workflows/ci.yml`): `ruff check`, `ruff format --check`, `mypy --strict`, `pytest` (tách `tests/unit` và `tests/integration`).
+6. **AI gateway addressing trong Docker (addendum 2026-12-11):**
+   - `AI_BASE_URL=http://127.0.0.1:20128/v1` chỉ đúng khi API chạy trên host (9router cùng máy). Trong container, `127.0.0.1` là loopback của container nên Docker AI luôn `ConnectError` → `MANUAL_ENTRY`. `docker-compose.yml` vì vậy override `AI_BASE_URL=http://host.docker.internal:20128/v1` cho service `api`; trên Linux cần thêm `extra_hosts: ["host.docker.internal:host-gateway"]`.
+   - Model mặc định trong `.env` (`ag/claude-sonnet-5-5-low`) tại thời điểm kiểm tra 11/12 bị upstream gateway trả 403/404 dù có trong `/models`; compose tạm override `AI_MODEL_NAME=Claude` (alias đang trả 200). Khi upstream hết quota/model khả dụng trở lại, gỡ override này thay vì sửa `.env` dùng chung cho host.
 
 ## 3. Consequences
 - **Lợi ích:** Dễ mở rộng từng module, tách riêng được microservice AI nếu sau này tải GPU/OCR tăng cao, onboard dev mới nhanh nhờ cấu trúc thống nhất.

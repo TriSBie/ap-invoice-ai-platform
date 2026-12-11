@@ -1,7 +1,7 @@
 # PRD-001: Tự động hóa Tiếp nhận, Đối chiếu & Phê duyệt Hóa đơn AP / Đề nghị thanh toán
 
 - **Owner:** IT Enterprise Applications / Finance Ops
-- **Status:** Active (Sprint 1 — Core API & Validation Foundation)
+- **Status:** Active (M1–M5 complete — Demo & Mock Interview phase; chi tiết tiến độ trong `LAB.milestones` tại `docs/lab-notes.html`)
 - **Target Domain:** Doanh nghiệp sản xuất – xây dựng đa dự án (B2B, đa tiền tệ VND/USD/THB)
 
 ## 1. Problem Statement (Bài toán nghiệp vụ)
