@@ -61,3 +61,40 @@ jobs:
 
       - name: Gate 4 — Pytest
         run: pytest -v
+
+      # The React portal types are generated from this snapshot: an API change must ship
+      # together with the regenerated contract, or this step fails.
+      - name: Gate 5 — OpenAPI contract snapshot is current
+        run: |
+          python scripts/export_openapi.py apps/hitl-react/openapi.json
+          git diff --exit-code -- apps/hitl-react/openapi.json
+
+  frontend:
+    name: Frontend gates (eslint, prettier, vitest, tsc, vite build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/hitl-react
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/hitl-react/package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci
+
+      - name: Contract — generated types match openapi.json
+        run: |
+          npm run api:types
+          git diff --exit-code -- src/shared/api/schema.gen.ts
+
+      - name: Lint, format, test, typecheck and build
+        run: npm run check

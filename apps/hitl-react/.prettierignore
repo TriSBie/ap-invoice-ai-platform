@@ -1,0 +1,4 @@
+# Generated or tool-owned files: formatting them would break the CI contract diff.
+openapi.json
+package-lock.json
+src/shared/api/schema.gen.ts

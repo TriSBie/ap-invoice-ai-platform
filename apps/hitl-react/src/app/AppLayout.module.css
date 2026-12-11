@@ -1,0 +1,65 @@
+.shell {
+  min-height: 100vh;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  align-items: center;
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.brand {
+  font-weight: 700;
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  flex: 1;
+}
+
+.navLink {
+  padding: 6px var(--space-3);
+  border-radius: 6px;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.navLink:hover {
+  color: var(--text);
+}
+
+.navLink:global(.active) {
+  background: var(--info-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.actor {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.progress {
+  height: 2px;
+  background: var(--accent);
+}
+
+.main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: var(--space-6);
+}
+
+@media (max-width: 640px) {
+  .header,
+  .main {
+    padding: var(--space-3) var(--space-4);
+  }
+}

@@ -1,0 +1,2 @@
+# Prettier and the CI contract diff expect LF, also on Windows checkouts (core.autocrlf=true).
+* text=auto eol=lf

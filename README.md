@@ -61,6 +61,7 @@ docker compose up -d postgres
 ## 3. Giao diện, Endpoints & Ma trận Xác thực
 
 - **HITL Review Portal (Human-in-the-Loop UI):** `http://127.0.0.1:8000/hitl` — soát xét hóa đơn `AUTO_VALIDATED` / `NEEDS_FINANCE_REVIEW`, xử lý `MANUAL_ENTRY`, thực hiện Duyệt / Từ chối theo chuẩn SoD (Maker/Checker).
+- **Finance AP Portal (React):** `apps/hitl-react/` — bản có cấu trúc của portal trên (React 19 + TypeScript + Redux Toolkit/RTK Query + React Router 8, type sinh từ OpenAPI, Vitest + MSW). Chạy `npm ci; npm run dev` trong thư mục đó → `http://127.0.0.1:5173`; chi tiết ở `apps/hitl-react/README.md`.
 - **Swagger / OpenAPI:** `http://127.0.0.1:8000/docs`
 - **Health Check:** `http://127.0.0.1:8000/health`
 
@@ -125,6 +126,7 @@ docker compose --profile full logs -f api erp-worker
 
 ```text
 finance-ai-lab/
+├── apps/hitl-react/            # Portal React 19 + Redux Toolkit + React Router (xem README riêng)
 ├── docs/
 │   ├── prd/                    # Product Requirements (Personas, SoD, KPIs)
 │   ├── adr/                    # Architecture Decision Records
@@ -136,6 +138,7 @@ finance-ai-lab/
 ├── migrations/                 # SQL migrations có phiên bản (001..008)
 ├── scripts/
 │   ├── check.ps1               # Quality gates: ruff check/format, mypy strict, pytest
+│   ├── export_openapi.py       # Xuất OpenAPI (không cần server/DB) cho type của frontend
 │   └── migrate.py              # Migration runner idempotent
 ├── src/finance_ai_lab/
 │   ├── core/                   # config, db, money, security, exceptions, middleware
