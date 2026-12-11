@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from finance_ai_lab.core.exceptions import DomainError, NotFoundError
-from finance_ai_lab.core.money import MAX_NUMERIC_18_2
+from finance_ai_lab.core.money import MAX_NUMERIC_18_2, currency_quantum
 from finance_ai_lab.core.security import ActorContext
 from finance_ai_lab.modules.ai_extraction.providers import (
     InvoiceExtractorProvider,
@@ -107,6 +107,73 @@ def _format_validation_errors(exc: ValidationError) -> list[str]:
     return [f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in exc.errors()]
 
 
+# Deterministic checks whose failure means the *extraction* is probably wrong (a misread
+# digit, a dropped or misread row), not that the vendor document has a business problem.
+# Format rules (tax code, Mau so / Ky hieu, currency, minor units, FX rate) already run in
+# InvoiceCreateRequest; their failure is reported as CHECK_DOMAIN_RULES.
+#
+# Deliberately NOT a misread signal: VAT that does not match vat_rate x taxable amount
+# while subtotal + VAT = total still holds (golden 04). Vendors really print the wrong
+# rate; finance_ap flags it as NEEDS_FINANCE_REVIEW and the extraction stays EXTRACTED.
+CHECK_DOMAIN_RULES = "finance_domain_rules"
+# E-invoice software derives the printed total from the printed subtotal, discount and
+# VAT, so when the numbers as read do not add up, one of them was read wrongly
+# (e.g. 13.500.000 read as 135.000.000).
+CHECK_DECLARED_TOTALS = "declared_totals_reconcile"
+# The printed subtotal is derived from the printed rows; a gap means a row was dropped or
+# a quantity / unit price was misread. A reviewer must re-read the source document.
+CHECK_LINE_ITEMS = "line_items_reconcile"
+
+MISREAD_CONFIDENCE = Decimal("0.000")
+
+
+def failed_extraction_checks(
+    invoice: InvoiceCreateRequest, math: InvoiceValidateResponse
+) -> list[str]:
+    """Returns '<check_name>: <detail>' for every misread check that fails (pure, no I/O).
+
+    Reuses finance_ap's per-line rounded subtotal from `math` instead of re-deriving it.
+    """
+    quantum = currency_quantum(invoice.currency)
+    failures: list[str] = []
+
+    # One minor unit absorbs a vendor that rounds VAT at the header differently.
+    expected_total = invoice.declared_subtotal - invoice.discount_amount + invoice.declared_vat
+    if abs(expected_total - invoice.declared_total) > quantum:
+        failures.append(
+            f"{CHECK_DECLARED_TOTALS}: declared subtotal {invoice.declared_subtotal} - "
+            f"discount {invoice.discount_amount} + VAT {invoice.declared_vat} = "
+            f"{expected_total}, but declared total is {invoice.declared_total}"
+        )
+
+    # finance_ap rounds each line; a vendor that rounds once can differ by < 1 unit per line.
+    line_tolerance = quantum * len(invoice.line_items)
+    if abs(math.computed_subtotal - invoice.declared_subtotal) > line_tolerance:
+        failures.append(
+            f"{CHECK_LINE_ITEMS}: line items sum to {math.computed_subtotal}, "
+            f"but declared subtotal is {invoice.declared_subtotal}"
+        )
+    return failures
+
+
+def effective_confidence(model_confidence: Decimal, failures: list[str]) -> Decimal:
+    """Combines the LLM's self-reported confidence with deterministic check results.
+
+    Self-reported confidence is poorly calibrated: a model can misread a number and still
+    report 0.95. Any failed misread check therefore forces the confidence the gate uses to
+    MISREAD_CONFIDENCE (below every threshold except an explicit 0, which disables the gate).
+    """
+    return min(model_confidence, MISREAD_CONFIDENCE) if failures else model_confidence
+
+
+def _confidence_audit_note(model_confidence: Decimal, failures: list[str]) -> str:
+    names = ", ".join(failure.split(":", 1)[0] for failure in failures)
+    return (
+        f"Model self-reported confidence {model_confidence} overridden to "
+        f"{effective_confidence(model_confidence, failures)} by failed extraction checks: {names}"
+    )
+
+
 class AIExtractionService:
     """Orchestrates Trust Boundary #2 (LLM/OCR -> Pydantic Firewall -> Finance AP).
 
@@ -119,7 +186,7 @@ class AIExtractionService:
         provider: InvoiceExtractorProvider | None = None,
         repo: ExtractionRepository | None = None,
         finance_ap_service: FinanceAPService | None = None,
-        prompt_version: str = "ap-invoice-v1",
+        prompt_version: str = "ap-invoice-v2",
         max_file_bytes: int = 5 * 1024 * 1024,
         min_confidence: Decimal = Decimal("0.75"),
     ) -> None:
@@ -187,28 +254,28 @@ class AIExtractionService:
             errors.extend(
                 f"Finance domain validation failed: {e}" for e in _format_validation_errors(exc)
             )
+            domain_failures = [f"{CHECK_DOMAIN_RULES}: see validation errors above"]
+            errors.append(_confidence_audit_note(structured.confidence, domain_failures))
             return (
                 ExtractionStatus.MANUAL_ENTRY,
-                structured.confidence,
-                None,
-                errors,
-                None,
-            )
-
-        if structured.confidence < self._min_confidence:
-            errors.append(
-                f"Extraction confidence {structured.confidence} is below "
-                f"minimum threshold {self._min_confidence}"
-            )
-            return (
-                ExtractionStatus.MANUAL_ENTRY,
-                structured.confidence,
+                effective_confidence(structured.confidence, domain_failures),
                 None,
                 errors,
                 None,
             )
 
         math_preview = self._math_validator.validate_invoice_math(payload=invoice_req, actor=actor)
+        check_failures = failed_extraction_checks(invoice_req, math_preview)
+        errors.extend(f"Extraction check failed: {failure}" for failure in check_failures)
+        confidence = effective_confidence(structured.confidence, check_failures)
+        if check_failures:
+            errors.append(_confidence_audit_note(structured.confidence, check_failures))
+        if confidence < self._min_confidence:
+            errors.append(
+                f"Extraction confidence {confidence} is below "
+                f"minimum threshold {self._min_confidence}"
+            )
+
         overflow_fields = [
             field_name
             for field_name, value in (
@@ -224,16 +291,26 @@ class AIExtractionService:
                 errors.append(f"Computed {field_name} exceeds PostgreSQL NUMERIC(18,2) limit")
             return (
                 ExtractionStatus.MANUAL_ENTRY,
-                structured.confidence,
+                confidence,
                 None,
                 errors,
                 math_preview,
             )
 
+        # The gate uses the effective confidence, never the model's self-report alone.
+        if confidence < self._min_confidence:
+            return (
+                ExtractionStatus.MANUAL_ENTRY,
+                confidence,
+                None,
+                errors,
+                None,
+            )
+
         canonical_payload = invoice_req.model_dump(mode="json")
         return (
             ExtractionStatus.EXTRACTED,
-            structured.confidence,
+            confidence,
             canonical_payload,
             errors,
             math_preview,

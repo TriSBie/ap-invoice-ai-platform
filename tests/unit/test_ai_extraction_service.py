@@ -17,7 +17,9 @@ from finance_ai_lab.modules.ai_extraction.providers import (
     ProviderRawResult,
     estimate_cost_usd,
 )
+from finance_ai_lab.modules.ai_extraction.repository import ExtractionRecord
 from finance_ai_lab.modules.ai_extraction.service import AIExtractionService
+from finance_ai_lab.modules.finance_ap.schemas import InvoiceValidateResponse
 
 ACTOR = ActorContext(actor_id="u-maker-01", role=ActorRole.MAKER)
 KEY_A = SecretStr("a" * 32)
@@ -295,3 +297,124 @@ def test_openai_compatible_extractor_rate_limit_503_falls_back_to_manual_entry()
     assert record.status == "MANUAL_ENTRY"
     assert math_preview is None
     assert any("HTTPStatusError" in err for err in record.validation_errors)
+
+
+class _FixedPayloadProvider:
+    """Simulates an LLM that returns a fixed JSON object with high self-reported confidence."""
+
+    provider_name = "fake-llm"
+    model_name = "fake-llm-v1"
+
+    def __init__(self, raw_json: dict[str, Any]) -> None:
+        self._raw_json = raw_json
+
+    def extract(
+        self,
+        *,
+        file_bytes: bytes,
+        content_type: str,
+        filename: str,
+        prompt_version: str,
+    ) -> ProviderRawResult:
+        return ProviderRawResult(
+            provider=self.provider_name,
+            model_name=self.model_name,
+            raw_json=self._raw_json,
+            raw_text=None,
+            input_tokens=100,
+            output_tokens=50,
+            estimated_cost_usd=Decimal("0.000000"),
+            latency_ms=5,
+        )
+
+
+def _confident_payload(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "invoice_no": "INV-CONF-001",
+        "vendor_tax_code": "0312345678",
+        "po_number": "PO-PEB-2026-007",
+        "currency": "VND",
+        "vat_rate": "0.08",
+        "declared_subtotal": "12500000",
+        "declared_vat": "1000000",
+        "declared_total": "13500000",
+        "confidence": "0.97",
+        "warnings": [],
+        "line_items": [{"description": "Rebar D16", "quantity": "50", "unit_price": "250000"}],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _extract_with(
+    payload: dict[str, Any],
+) -> tuple[ExtractionRecord, InvoiceValidateResponse | None, bool]:
+    service = AIExtractionService(
+        provider=_FixedPayloadProvider(payload), min_confidence=Decimal("0.75")
+    )
+    return service.extract_invoice(
+        file_bytes=b"scanned invoice",
+        filename="scan.txt",
+        content_type="text/plain",
+        actor=ACTOR,
+    )
+
+
+def test_high_confidence_misread_total_routes_to_manual_entry() -> None:
+    """Regression: a 0.97 self-report must not auto-accept totals that cannot add up."""
+    record, math_preview, _ = _extract_with(_confident_payload(declared_total="135000000"))
+
+    assert record.status == "MANUAL_ENTRY"
+    assert record.extracted_payload is None
+    assert math_preview is None
+    assert record.confidence < Decimal("0.75")
+    assert any("declared_totals_reconcile" in err for err in record.validation_errors)
+    # Raw model confidence stays auditable in the warnings.
+    assert any("0.97" in err for err in record.validation_errors)
+
+
+def test_high_confidence_misread_line_item_routes_to_manual_entry() -> None:
+    payload = _confident_payload(
+        line_items=[{"description": "Rebar D16", "quantity": "50", "unit_price": "2500000"}]
+    )
+    record, _, _ = _extract_with(payload)
+
+    assert record.status == "MANUAL_ENTRY"
+    assert record.confidence < Decimal("0.75")
+    assert any("line_items_reconcile" in err for err in record.validation_errors)
+
+
+def test_high_confidence_garbled_tax_code_reports_effective_confidence() -> None:
+    """Already MANUAL_ENTRY via domain rules; the stored confidence must not stay 0.97."""
+    record, _, _ = _extract_with(_confident_payload(vendor_tax_code="03123456O8"))
+
+    assert record.status == "MANUAL_ENTRY"
+    assert record.confidence < Decimal("0.75")
+    assert any("vendor_tax_code" in err for err in record.validation_errors)
+    assert any("0.97" in err for err in record.validation_errors)
+
+
+def test_high_confidence_consistent_extraction_stays_extracted() -> None:
+    record, math_preview, _ = _extract_with(_confident_payload())
+
+    assert record.status == "EXTRACTED"
+    assert record.confidence == Decimal("0.97")
+    assert record.validation_errors == []
+    assert math_preview is not None
+    assert math_preview.suggested_status.value == "AUTO_VALIDATED"
+
+
+def test_vendor_vat_error_stays_extracted_for_finance_review() -> None:
+    """A document whose own VAT is wrong is a business issue, not a misread."""
+    payload = _confident_payload(
+        declared_subtotal="10000000",
+        declared_vat="950000",
+        declared_total="10950000",
+        line_items=[{"description": "Purlin", "quantity": "100", "unit_price": "100000"}],
+    )
+    record, math_preview, _ = _extract_with(payload)
+
+    assert record.status == "EXTRACTED"
+    assert record.confidence == Decimal("0.97")
+    assert math_preview is not None
+    assert math_preview.suggested_status.value == "NEEDS_FINANCE_REVIEW"

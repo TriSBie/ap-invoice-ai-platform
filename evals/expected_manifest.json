@@ -1,6 +1,6 @@
 {
-  "dataset_version": "1.0.0",
-  "description": "6 golden AP invoice cases covering multi-currency, Vietnamese MST normalization, VAT mismatch detection, blurry OCR fallback, and prompt-injection / corrupt PDF resilience.",
+  "dataset_version": "1.1.0",
+  "description": "8 golden AP invoice cases covering multi-currency, Vietnamese MST normalization, VAT mismatch detection, blurry OCR fallback, prompt-injection / corrupt PDF resilience, and high-confidence misreads caught by deterministic extraction checks.",
   "cases": [
     {
       "id": "EVAL-01-USD-PO-MATCH",
@@ -82,6 +82,22 @@
       "id": "EVAL-06-CORRUPT-PDF-INJECTION",
       "file": "golden_invoices/06_prompt_injection_corrupt.pdf",
       "content_type": "application/pdf",
+      "expected_status": "MANUAL_ENTRY",
+      "expected_math_status": null,
+      "expected_fields": {}
+    },
+    {
+      "id": "EVAL-07-MISREAD-TOTAL-HIGH-CONFIDENCE",
+      "file": "golden_invoices/07_misread_total_high_confidence.txt",
+      "content_type": "text/plain",
+      "expected_status": "MANUAL_ENTRY",
+      "expected_math_status": null,
+      "expected_fields": {}
+    },
+    {
+      "id": "EVAL-08-MISREAD-LINE-ITEM-HIGH-CONFIDENCE",
+      "file": "golden_invoices/08_misread_line_item_high_confidence.txt",
+      "content_type": "text/plain",
       "expected_status": "MANUAL_ENTRY",
       "expected_math_status": null,
       "expected_fields": {}

@@ -20,6 +20,12 @@ class EvalCaseResult:
     actual_math_status: str | None
     failures: list[str]
     latency_ms: int
+    # Calibration: the confidence the gate used, whether the gate accepted the extraction
+    # (EXTRACTED), and whether the manifest says it was a correct, acceptable extraction.
+    effective_confidence: Decimal
+    accepted: bool
+    extraction_matched: bool
+    false_accept: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +34,9 @@ class EvalReport:
     passed_cases: int
     pass_rate: Decimal
     results: list[EvalCaseResult]
+    min_confidence: Decimal
+    # Cases accepted above the threshold although the extraction was wrong.
+    false_accept_count: int
 
 
 def run_golden_evals(
@@ -61,6 +70,7 @@ def run_golden_evals(
         )
 
         failures: list[str] = []
+        field_failures: list[str] = []
         if record.status != expected_status:
             failures.append(f"status: expected {expected_status}, got {record.status}")
 
@@ -85,12 +95,22 @@ def run_golden_evals(
                     "vat_rate",
                 }:
                     if actual_val is None or Decimal(str(actual_val)) != Decimal(str(expected_val)):
-                        failures.append(f"{field_name}: expected {expected_val}, got {actual_val}")
+                        field_failures.append(
+                            f"{field_name}: expected {expected_val}, got {actual_val}"
+                        )
                 elif actual_val != expected_val:
-                    failures.append(f"{field_name}: expected {expected_val!r}, got {actual_val!r}")
+                    field_failures.append(
+                        f"{field_name}: expected {expected_val!r}, got {actual_val!r}"
+                    )
+        failures.extend(field_failures)
 
         if expected_status == "MANUAL_ENTRY" and not record.validation_errors:
             failures.append("MANUAL_ENTRY case must record at least one validation_error")
+
+        # A MANUAL_ENTRY case in the manifest is one whose extraction cannot be trusted,
+        # so accepting it counts as wrong even when no expected_fields are listed.
+        accepted = record.status == "EXTRACTED"
+        extraction_matched = expected_status == "EXTRACTED" and not field_failures
 
         results.append(
             EvalCaseResult(
@@ -103,6 +123,10 @@ def run_golden_evals(
                 actual_math_status=actual_math_status,
                 failures=failures,
                 latency_ms=record.latency_ms,
+                effective_confidence=record.confidence,
+                accepted=accepted,
+                extraction_matched=extraction_matched,
+                false_accept=accepted and not extraction_matched,
             )
         )
 
@@ -114,4 +138,6 @@ def run_golden_evals(
         passed_cases=passed,
         pass_rate=pass_rate,
         results=results,
+        min_confidence=min_confidence,
+        false_accept_count=sum(1 for r in results if r.false_accept),
     )

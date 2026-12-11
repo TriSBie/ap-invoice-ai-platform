@@ -1,0 +1,15 @@
+# Golden Case 07: Extraction misread with high self-reported confidence.
+# The printed total is 13.500.000 (12.500.000 + 8% VAT) but the reader returned
+# 135.000.000 (one extra digit) and still reported 0.970 confidence. The vendor's
+# own numbers do not add up as read (subtotal + VAT != total), which signals a
+# misread, so the gate must route to MANUAL_ENTRY instead of trusting 0.970.
+INVOICE_NO: INV-EVAL-MISREAD-007
+VENDOR_TAX_CODE: 0312345678
+PO_NUMBER: PO-PEB-2026-007
+CURRENCY: VND
+VAT_RATE: 0.08
+SUBTOTAL: 12,500,000
+VAT: 1,000,000
+TOTAL: 135,000,000
+CONFIDENCE: 0.970
+ITEM: Deformed Steel Rebar D16 CB400 | 50 | 250,000

@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     # AI Extraction configuration (Trust Boundary #2: LLM output is always untrusted input)
     ai_provider: Literal["local", "gemini", "openai_compatible"] = "local"
     ai_model_name: str = "gemini-2.5-flash"
-    ai_prompt_version: str = "ap-invoice-v1"
+    ai_prompt_version: str = "ap-invoice-v2"
     ai_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
     ai_max_file_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
     ai_min_confidence: Decimal = Field(default=Decimal("0.75"), ge=Decimal("0"), le=Decimal("1"))

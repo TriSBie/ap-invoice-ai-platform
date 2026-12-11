@@ -42,13 +42,37 @@ class _StubProvider:
         )
 
 
-def test_six_golden_invoices_pass_with_100_percent_accuracy() -> None:
+def test_eight_golden_invoices_pass_with_100_percent_accuracy() -> None:
     report = run_golden_evals(manifest_path=MANIFEST_PATH)
 
-    assert report.total_cases == 6
+    assert report.total_cases == 8
     failed_details = [f"{r.case_id}: {r.failures}" for r in report.results if not r.passed]
-    assert report.passed_cases == 6, f"Golden eval failures: {failed_details}"
+    assert report.passed_cases == 8, f"Golden eval failures: {failed_details}"
     assert report.pass_rate == Decimal("1")
+
+
+def test_golden_eval_reports_no_false_accepts_and_per_case_confidence() -> None:
+    """Calibration: no case may be accepted above threshold while its extraction is wrong."""
+    report = run_golden_evals(manifest_path=MANIFEST_PATH)
+
+    assert report.min_confidence == Decimal("0.75")
+    assert report.false_accept_count == 0
+    by_id = {r.case_id: r for r in report.results}
+
+    accepted = by_id["EVAL-01-USD-PO-MATCH"]
+    assert accepted.accepted is True
+    assert accepted.extraction_matched is True
+    assert accepted.effective_confidence >= report.min_confidence
+
+    # High self-reported confidence (0.970 / 0.960) but the numbers prove a misread.
+    for case_id in (
+        "EVAL-07-MISREAD-TOTAL-HIGH-CONFIDENCE",
+        "EVAL-08-MISREAD-LINE-ITEM-HIGH-CONFIDENCE",
+    ):
+        misread = by_id[case_id]
+        assert misread.accepted is False
+        assert misread.false_accept is False
+        assert misread.effective_confidence < report.min_confidence
 
 
 def test_prompt_injection_extra_field_falls_back_to_manual_entry() -> None:

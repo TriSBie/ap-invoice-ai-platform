@@ -1,0 +1,14 @@
+# Golden Case 08: Line item misread with high self-reported confidence.
+# The printed unit price is 450,000 (10 x 450,000 = 4,500,000) but the reader
+# returned 4,500,000. Header subtotal + VAT = total still holds, yet the line items
+# no longer add up to the declared subtotal: a misread row, not a vendor error.
+INVOICE_NO: INV-EVAL-MISREAD-008
+VENDOR_TAX_CODE: 0312345678
+PO_NUMBER: PO-PEB-2026-008
+CURRENCY: VND
+VAT_RATE: 0.08
+SUBTOTAL: 4,500,000
+VAT: 360,000
+TOTAL: 4,860,000
+CONFIDENCE: 0.960
+ITEM: Steel Welding Rods E7018 | 10 | 4,500,000
