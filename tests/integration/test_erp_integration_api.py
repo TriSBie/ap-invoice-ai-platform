@@ -282,6 +282,127 @@ def test_stale_processing_outbox_reclaimed_after_worker_crash(
     assert matches[0]["attempts"] == 2
 
 
+def test_stale_processing_on_final_attempt_becomes_failed_and_retryable(
+    erp_app_client: tuple[FastAPI, TestClient],
+) -> None:
+    """Regression: a worker that dies on the last attempt must not leave the row stuck.
+
+    Before the fix the row stayed PROCESSING forever (claim skips attempts >= max_attempts),
+    was invisible to reconciliation and could not be retried (retry only accepts FAILED).
+    Assertions target this row only, because reconciliation counters are database-wide.
+    """
+    _app, tc = erp_app_client
+    suffix = uuid.uuid4().hex[:8]
+    inv_id = _submit_and_approve_invoice(tc, suffix)
+    expected_ref = f"SAP-AP-{inv_id:06d}"
+
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            row = conn.execute(
+                """
+                UPDATE erp_outbox
+                SET status = 'PROCESSING',
+                    attempts = 5,
+                    next_retry_at = NOW() - INTERVAL '10 seconds'
+                WHERE aggregate_id = %s
+                RETURNING id
+                """,
+                (inv_id,),
+            ).fetchone()
+            assert row is not None
+            outbox_id = int(row["id"])
+
+        dispatch_res = tc.post(
+            "/api/v1/erp-integration/outbox/dispatch",
+            headers=_headers(PORTAL_KEY, "u-erp-admin", "ADMIN"),
+            json={"limit": 50},
+        )
+        assert dispatch_res.status_code == 200
+        # Final attempt already spent: the row must not be sent again automatically.
+        assert all(r["invoice_id"] != inv_id for r in dispatch_res.json()["results"])
+
+        with db.connection() as conn:
+            current = conn.execute(
+                "SELECT status, attempts, last_error FROM erp_outbox WHERE id = %s",
+                (outbox_id,),
+            ).fetchone()
+        assert current is not None
+        assert current["status"] == "FAILED"
+        assert current["attempts"] == 5
+        assert "ERP outcome unknown" in str(current["last_error"])
+    finally:
+        db.close()
+
+    retry_res = tc.post(
+        f"/api/v1/erp-integration/outbox/{outbox_id}/retry",
+        headers=_headers(PORTAL_KEY, "u-erp-admin", "ADMIN"),
+    )
+    assert retry_res.status_code == 200
+    assert retry_res.json() == {"outbox_id": outbox_id, "status": "PENDING", "attempts": 0}
+
+    ok_dispatch = tc.post(
+        "/api/v1/erp-integration/outbox/dispatch",
+        headers=_headers(PORTAL_KEY, "u-erp-admin", "ADMIN"),
+        json={"limit": 50},
+    )
+    assert ok_dispatch.status_code == 200
+    ok_matches = [r for r in ok_dispatch.json()["results"] if r["invoice_id"] == inv_id]
+    assert len(ok_matches) == 1
+    assert ok_matches[0]["status"] == "SENT"
+    assert ok_matches[0]["external_erp_ref"] == expected_ref
+
+
+def test_reconciliation_flags_processing_row_with_expired_lease(
+    erp_app_client: tuple[FastAPI, TestClient],
+) -> None:
+    """Regression: with no worker running, a PROCESSING row whose lease expired is owned by
+    nobody, so reconciliation must list its invoice instead of reporting in_sync.
+    """
+    _app, tc = erp_app_client
+    suffix = uuid.uuid4().hex[:8]
+    inv_id = _submit_and_approve_invoice(tc, suffix)
+
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE erp_outbox
+                SET status = 'PROCESSING',
+                    attempts = 1,
+                    next_retry_at = NOW() - INTERVAL '10 seconds'
+                WHERE aggregate_id = %s
+                """,
+                (inv_id,),
+            )
+    finally:
+        db.close()
+
+    recon = tc.get(
+        "/api/v1/erp-integration/reconciliation",
+        headers=_headers(PORTAL_KEY, "u-erp-checker", "CHECKER"),
+    )
+    assert recon.status_code == 200
+    assert inv_id in recon.json()["orphaned_approved_invoice_ids"]
+    assert recon.json()["in_sync"] is False
+
+    # A worker that reclaims the row clears the flag again.
+    dispatch_res = tc.post(
+        "/api/v1/erp-integration/outbox/dispatch",
+        headers=_headers(PORTAL_KEY, "u-erp-admin", "ADMIN"),
+        json={"limit": 50},
+    )
+    assert dispatch_res.status_code == 200
+    recon_after = tc.get(
+        "/api/v1/erp-integration/reconciliation",
+        headers=_headers(PORTAL_KEY, "u-erp-checker", "CHECKER"),
+    )
+    assert inv_id not in recon_after.json()["orphaned_approved_invoice_ids"]
+
+
 def test_erp_integration_rbac(erp_app_client: tuple[FastAPI, TestClient]) -> None:
     _app, tc = erp_app_client
     n8n_hdrs = _headers(N8N_KEY)

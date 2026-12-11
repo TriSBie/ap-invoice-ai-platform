@@ -7,6 +7,11 @@ from psycopg.types.json import Jsonb
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.core.exceptions import ConflictError, NotFoundError
 
+FINAL_ATTEMPT_LEASE_EXPIRED_ERROR = (
+    "Lease expired on final attempt (worker likely crashed). ERP outcome unknown: "
+    "check the ERP for this idempotency_key before manual retry."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ErpOutboxRow:
@@ -116,6 +121,18 @@ class PostgresErpOutboxRepository:
 
         If a worker crashes mid-flight while a row is in PROCESSING, once its lease
         expires (`next_retry_at <= NOW()`), another worker safely reclaims it.
+
+        A row whose lease expired on its final attempt can no longer be reclaimed, so it is
+        moved to FAILED first: reconciliation then reports it and an admin can retry it.
+        The ERP may already have accepted that last call, hence the "outcome unknown" note.
+        """
+        expire_final_attempt_sql = """
+            UPDATE erp_outbox
+            SET status = 'FAILED',
+                last_error = %s
+            WHERE status = 'PROCESSING'
+              AND attempts >= %s
+              AND next_retry_at <= NOW()
         """
         sql = """
             WITH claimed AS (
@@ -137,6 +154,9 @@ class PostgresErpOutboxRepository:
             RETURNING eo.*
         """
         with self._db.transaction() as conn:
+            conn.execute(
+                expire_final_attempt_sql, (FINAL_ATTEMPT_LEASE_EXPIRED_ERROR, max_attempts)
+            )
             rows = conn.execute(sql, (max_attempts, limit, lease_seconds)).fetchall()
         claimed_rows = [_row_to_outbox(r) for r in rows]
         claimed_rows.sort(key=lambda r: (r.next_retry_at, r.id))
@@ -416,6 +436,15 @@ class PostgresErpOutboxRepository:
                           WHERE eo.aggregate_type = 'INVOICE'
                             AND eo.aggregate_id = i.id
                             AND eo.status = 'SENT'
+                      )
+                      -- PROCESSING with an expired lease: no live worker owns the row.
+                      OR EXISTS (
+                          SELECT 1
+                          FROM erp_outbox eo
+                          WHERE eo.aggregate_type = 'INVOICE'
+                            AND eo.aggregate_id = i.id
+                            AND eo.status = 'PROCESSING'
+                            AND eo.next_retry_at <= NOW()
                       )
                   )
                 ORDER BY i.id ASC
