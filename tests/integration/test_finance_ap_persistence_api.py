@@ -10,6 +10,8 @@ from db_support import TEST_DSN, allow_audit_purge
 from finance_ai_lab.core.config import Settings
 from finance_ai_lab.core.db import Database
 from finance_ai_lab.main import create_app
+from finance_ai_lab.modules.finance_ap import service as finance_ap_service
+from finance_ai_lab.modules.finance_ap.schemas import InvoiceCreateRequest
 
 N8N_KEY = "test-n8n-api-key-minimum-32-characters-long"
 PORTAL_KEY = "test-portal-api-key-minimum-32-characters-long"
@@ -452,3 +454,71 @@ def test_db_endpoint_without_database_url_returns_503(
     res = client.get("/api/v1/finance-ap/invoices", headers=maker_headers)
     assert res.status_code == 503
     assert res.json()["error"]["code"] == "DATABASE_NOT_CONFIGURED"
+
+
+def _usd_po1_payload_plain_numbers(suffix: str) -> dict[str, Any]:
+    """Same amounts as `_usd_po1_payload`, written without trailing zeros."""
+    return _usd_po1_payload(
+        suffix,
+        discount_amount="0",
+        declared_subtotal="1000",
+        declared_vat="80",
+        declared_total="1080",
+        line_items=[
+            {"description": "Steel Plate H-Beam", "quantity": "2", "unit_price": "350"},
+            {"description": "Anchor Bolts Set", "quantity": "10", "unit_price": "30"},
+        ],
+    )
+
+
+def test_idempotency_replay_ignores_number_formatting(db_client: TestClient) -> None:
+    """Regression: "1000" and "1000.00" hashed differently, so a client retry that only
+    re-serialised the same amounts got 409 IDEMPOTENCY_PAYLOAD_MISMATCH instead of a replay.
+    """
+    suffix = uuid.uuid4().hex[:8]
+    idem = f"idem-format-{suffix}"
+    headers = _headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem)
+
+    first = db_client.post(
+        "/api/v1/finance-ap/invoices", headers=headers, json=_usd_po1_payload_plain_numbers(suffix)
+    )
+    assert first.status_code == 201
+
+    retry = db_client.post(
+        "/api/v1/finance-ap/invoices", headers=headers, json=_usd_po1_payload(suffix)
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.headers.get("X-Idempotency-Replayed") == "true"
+    assert retry.json()["id"] == first.json()["id"]
+
+
+def test_idempotency_replay_accepts_hash_stored_before_canonicalisation(
+    db_client: TestClient,
+) -> None:
+    """Rows written before number canonicalisation keep their old hash; replays must still match."""
+    suffix = uuid.uuid4().hex[:8]
+    idem = f"idem-legacy-{suffix}"
+    headers = _headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=idem)
+    # Trailing zeros ("1000.00") are where the legacy hash and the normalized hash differ.
+    payload = _usd_po1_payload(suffix)
+
+    created = db_client.post("/api/v1/finance-ap/invoices", headers=headers, json=payload)
+    assert created.status_code == 201
+    request = InvoiceCreateRequest.model_validate(payload)
+    legacy_hash = finance_ap_service._legacy_request_hash(request)
+    assert legacy_hash != finance_ap_service._canonical_request_hash(request)
+
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE invoices SET request_hash = %s WHERE id = %s",
+                (legacy_hash, created.json()["id"]),
+            )
+    finally:
+        db.close()
+
+    replay = db_client.post("/api/v1/finance-ap/invoices", headers=headers, json=payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == created.json()["id"]

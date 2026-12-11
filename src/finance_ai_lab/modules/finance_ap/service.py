@@ -1,6 +1,8 @@
 import hashlib
 import json
 from decimal import Decimal, localcontext
+from enum import Enum
+from typing import Any
 
 from finance_ai_lab.core.exceptions import (
     ConflictError,
@@ -41,17 +43,44 @@ from finance_ai_lab.modules.finance_ap.schemas import (
 _HASH_OMIT_IF_NONE = ("invoice_template_code", "invoice_series")
 
 
-def _canonical_request_hash(payload: InvoiceCreateRequest) -> str:
-    dumped = payload.model_dump(mode="json")
+def _hash_document(document: dict[str, Any]) -> str:
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), default=_json_value)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError(f"Unsupported value in request hash: {type(value).__name__}")
+
+
+def _without_unset_optional_fields(dumped: dict[str, Any]) -> dict[str, Any]:
     for field in _HASH_OMIT_IF_NONE:
         if dumped.get(field) is None:
             dumped.pop(field, None)
-    canonical = json.dumps(
-        dumped,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return dumped
+
+
+def _normalize_decimals(value: Any) -> Any:
+    """Writes every Decimal in one form, so "1000", "1000.00" and "1E+3" hash the same."""
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    if isinstance(value, dict):
+        return {key: _normalize_decimals(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_normalize_decimals(item) for item in value]
+    return value
+
+
+def _canonical_request_hash(payload: InvoiceCreateRequest) -> str:
+    """Hash stored for new rows: amounts are compared by value, not by how they were written."""
+    dumped: dict[str, Any] = _normalize_decimals(payload.model_dump(mode="python"))
+    return _hash_document(_without_unset_optional_fields(dumped))
+
+
+def _legacy_request_hash(payload: InvoiceCreateRequest) -> str:
+    """Hash stored before amount normalization; replays of those rows must still match."""
+    return _hash_document(_without_unset_optional_fields(payload.model_dump(mode="json")))
 
 
 def _evaluate_three_way_match(
@@ -223,7 +252,8 @@ class FinanceAPService:
 
         existing = repo.get_by_idempotency_key(clean_key)
         if existing is not None:
-            if existing.request_hash != request_hash:
+            # Rows stored before amount normalization carry the legacy hash.
+            if existing.request_hash not in (request_hash, _legacy_request_hash(payload)):
                 raise ConflictError(
                     code="IDEMPOTENCY_PAYLOAD_MISMATCH",
                     message="Idempotency-Key was already used with a different payload",
