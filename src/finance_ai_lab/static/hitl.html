@@ -2477,6 +2477,7 @@
           propRow("Trạng thái", el("span", { className: "chip " + statusTone(inv.status), text: STATUS_LABELS[inv.status] || inv.status })),
           propRow("3-Way Match", el("span", { className: "chip " + statusTone(inv.match_status), text: inv.match_status })),
           propRow("MST Nhà CC", el("span", { className: "mono", text: inv.vendor_tax_code })),
+          inv.invoice_series ? propRow("Mẫu số / Ký hiệu", el("span", { className: "mono", text: (inv.invoice_template_code || "-") + " / " + inv.invoice_series })) : null,
           propRow("Số PO", el("span", { className: "mono", text: inv.po_number || "Không có PO" })),
           propRow("Tổng tính lại", el("span", { className: "mono num", text: formatMoney(inv.computed_total, inv.currency) })),
           propRow("Quy đổi VND", el("span", { className: "mono num", text: formatMoney(inv.base_total_vnd, "VND") })),

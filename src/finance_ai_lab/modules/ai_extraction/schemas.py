@@ -48,6 +48,9 @@ class ExtractedInvoicePayload(BaseModel):
 
     invoice_no: str = Field(..., min_length=1, max_length=64)
     vendor_tax_code: str = Field(..., min_length=10, max_length=14)
+    # VN e-invoice mau so / ky hieu; exact format is enforced by InvoiceCreateRequest.
+    invoice_template_code: str | None = Field(default=None, min_length=1, max_length=16)
+    invoice_series: str | None = Field(default=None, min_length=1, max_length=16)
     po_number: str | None = Field(default=None, min_length=1, max_length=64)
     currency: Currency = Currency.VND
     exchange_rate: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
@@ -65,6 +68,8 @@ class ExtractedInvoicePayload(BaseModel):
         data: dict[str, Any] = {
             "invoice_no": self.invoice_no,
             "vendor_tax_code": self.vendor_tax_code,
+            "invoice_template_code": self.invoice_template_code,
+            "invoice_series": self.invoice_series,
             "po_number": self.po_number,
             "currency": self.currency,
             "discount_amount": self.discount_amount,

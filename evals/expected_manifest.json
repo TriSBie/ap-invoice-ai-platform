@@ -28,6 +28,8 @@
       "expected_fields": {
         "invoice_no": "INV-EVAL-VND-002",
         "vendor_tax_code": "0301234567-001",
+        "invoice_template_code": "1",
+        "invoice_series": "C26TAA",
         "po_number": "PO-PEB-2026-002",
         "currency": "VND",
         "discount_amount": "100000",

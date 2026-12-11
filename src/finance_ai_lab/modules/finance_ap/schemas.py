@@ -12,6 +12,11 @@ from finance_ai_lab.core.money import CURRENCY_MINOR_UNITS, Currency, fits_curre
 # [0-9] instead of \d: \d also matches Arabic-Indic and other Unicode digits.
 TAX_CODE_PATTERN = re.compile(r"[0-9]{10}(?:-?[0-9]{3})?")
 
+# VN e-invoice identity (ND 123/2020, TT 78/2021). Mau so: one digit 1-9 (1 = VAT invoice).
+# Ky hieu: C (with tax authority code) / K (without) + 2-digit year + 3 letters, e.g. C26TAA.
+INVOICE_TEMPLATE_CODE_PATTERN = re.compile(r"[1-9]")
+INVOICE_SERIES_PATTERN = re.compile(r"[CK][0-9]{2}[A-Z]{3}")
+
 # Size limits keep every value inside NUMERIC(18, 2) and keep Decimal arithmetic bounded.
 MAX_LINE_ITEMS = 500
 
@@ -115,12 +120,36 @@ class InvoiceCreateRequest(InvoiceValidateRequest):
     """Persisted AP invoice submission — optionally linked to a PO for 3-Way Matching."""
 
     po_number: str | None = Field(default=None, min_length=1, max_length=64)
+    # Optional VN e-invoice identity; absent for foreign/legacy invoices.
+    invoice_template_code: str | None = Field(default=None, min_length=1, max_length=1)
+    invoice_series: str | None = Field(default=None, min_length=6, max_length=6)
+
+    @field_validator("invoice_template_code")
+    @classmethod
+    def validate_template_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not INVOICE_TEMPLATE_CODE_PATTERN.fullmatch(value):
+            raise ValueError("invoice_template_code must be a single digit 1-9")
+        return value
+
+    @field_validator("invoice_series", mode="before")
+    @classmethod
+    def normalize_series(cls, value: object) -> object:
+        """Uppercases so 'c26taa' and 'C26TAA' cannot bypass the duplicate check."""
+        if isinstance(value, str):
+            value = value.strip().upper()
+            if not INVOICE_SERIES_PATTERN.fullmatch(value):
+                raise ValueError("invoice_series must match C/K + 2-digit year + 3 letters")
+        return value
 
 
 class InvoiceDTO(BaseModel):
     id: int
     invoice_no: str
     vendor_tax_code: str
+    invoice_template_code: str | None
+    invoice_series: str | None
     po_number: str | None
     currency: str
     exchange_rate: Decimal

@@ -1,5 +1,8 @@
 # Golden Case 02: VND branch MST (13 digits normalized to 10-3) + pre-tax discount
+# VN e-invoice identity: Mau so 1 + Ky hieu (series, lowercase -> uppercase normalized)
 INVOICE_NO: INV-EVAL-VND-002
+MAU_SO: 1
+KY_HIEU: c26taa
 MST: 0301234567001
 PO_NUMBER: PO-PEB-2026-002
 CURRENCY: VND

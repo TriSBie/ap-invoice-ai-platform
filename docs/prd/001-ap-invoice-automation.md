@@ -28,7 +28,7 @@ Phòng Mua hàng và Kế toán công nợ phải trả (**Accounts Payable — 
 
 ## 4. Non-Functional Requirements (NFRs & Audit)
 - **Zero Floating-Point Drift:** 100% tính toán tiền tệ dùng `Decimal` (`ROUND_HALF_UP`) và `NUMERIC(18,2)` trong DB.
-- **Zero Duplicate Payments:** Chặn trùng chứng từ theo `(vendor_tax_code, invoice_no)` và `idempotency_key`.
+- **Zero Duplicate Payments:** Chặn trùng chứng từ theo `(vendor_tax_code, invoice_template_code, invoice_series, invoice_no)` (mẫu số + ký hiệu theo NĐ 123/2020; hóa đơn không có hai trường này vẫn chặn theo `(vendor_tax_code, invoice_no)`) và `idempotency_key`.
 - **Immutability:** Hóa đơn ở trạng thái `APPROVED` / `POSTED_TO_ERP` không cho phép sửa đè hoặc xóa cứng.
 - **Traceability:** Mọi HTTP request mang `X-Request-ID`; mọi lỗi trả format thống nhất, không lộ stack trace.
 

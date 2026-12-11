@@ -277,6 +277,85 @@ def test_base_total_vnd_overflow_returns_422_before_db(db_client: TestClient) ->
     assert res.json()["error"]["code"] == "AMOUNT_EXCEEDS_LEDGER_LIMIT"
 
 
+def _vn_einvoice_payload(invoice_no: str, series: str) -> dict[str, Any]:
+    """Non-PO VND e-invoice (ND 123/2020): identity = MST + mau so + ky hieu + so HD."""
+    return {
+        "invoice_no": invoice_no,
+        "vendor_tax_code": "0305550123",
+        "invoice_template_code": "1",
+        "invoice_series": series,
+        "currency": "VND",
+        "vat_rate": "0.08",
+        "declared_subtotal": "1000000",
+        "declared_vat": "80000",
+        "declared_total": "1080000",
+        "line_items": [{"description": "Service fee", "quantity": "1", "unit_price": "1000000"}],
+    }
+
+
+def test_same_invoice_no_in_different_series_are_distinct_invoices(
+    db_client: TestClient,
+) -> None:
+    """Regression: invoice numbers restart per series, so C25TAA #N and C26TAA #N both exist."""
+    invoice_no = f"INV-API-TEST-VN-{uuid.uuid4().hex[:8]}"
+    created_ids = []
+    for series in ("C25TAA", "C26TAA"):
+        res = db_client.post(
+            "/api/v1/finance-ap/invoices",
+            headers=_headers(
+                PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-{invoice_no}-{series}"
+            ),
+            json=_vn_einvoice_payload(invoice_no, series),
+        )
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert body["invoice_template_code"] == "1"
+        assert body["invoice_series"] == series
+        created_ids.append(body["id"])
+    assert created_ids[0] != created_ids[1]
+
+    # Same seller + template + series + number is the same document: still a duplicate.
+    dup = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-{invoice_no}-dup"),
+        json=_vn_einvoice_payload(invoice_no, "c26taa"),
+    )
+    assert dup.status_code == 409, dup.text
+    assert dup.json()["error"]["code"] == "DUPLICATE_INVOICE"
+    assert "C26TAA" in dup.json()["error"]["message"]
+
+    detail = db_client.get(
+        f"/api/v1/finance-ap/invoices/{created_ids[1]}",
+        headers=_headers(PORTAL_KEY, "u-fin-checker", "CHECKER"),
+    )
+    assert detail.status_code == 200
+    snapshot = detail.json()["approval_logs"][0]["snapshot_json"]
+    assert snapshot["invoice_template_code"] == "1"
+    assert snapshot["invoice_series"] == "C26TAA"
+
+
+def test_invoice_without_vn_identity_still_dedupes_on_vendor_and_number(
+    db_client: TestClient,
+) -> None:
+    """Legacy/foreign invoices (no template/series) keep the (vendor_tax_code, invoice_no) key."""
+    suffix = uuid.uuid4().hex[:8]
+    payload = _usd_po1_payload(suffix, po_number=None)
+    first = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-legacy-1-{suffix}"),
+        json=payload,
+    )
+    assert first.status_code == 201, first.text
+    assert first.json()["invoice_series"] is None
+    second = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=_headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"idem-legacy-2-{suffix}"),
+        json=payload,
+    )
+    assert second.status_code == 409, second.text
+    assert second.json()["error"]["code"] == "DUPLICATE_INVOICE"
+
+
 def test_db_endpoint_without_database_url_returns_503(
     client: TestClient, maker_headers: dict[str, str]
 ) -> None:

@@ -55,6 +55,8 @@ class CreateInvoiceData:
     idempotency_key: str
     request_hash: str
     created_by: str
+    invoice_template_code: str | None = None
+    invoice_series: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ class InvoiceRecord:
     rejection_reason: str | None
     created_at: datetime
     updated_at: datetime
+    invoice_template_code: str | None = None
+    invoice_series: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +208,8 @@ def _row_to_invoice(row: dict[str, Any]) -> InvoiceRecord:
         rejection_reason=row["rejection_reason"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        invoice_template_code=row["invoice_template_code"],
+        invoice_series=row["invoice_series"],
     )
 
 
@@ -212,6 +218,8 @@ def _invoice_snapshot(record: InvoiceRecord) -> dict[str, Any]:
         "invoice_id": record.id,
         "invoice_no": record.invoice_no,
         "vendor_tax_code": record.vendor_tax_code,
+        "invoice_template_code": record.invoice_template_code,
+        "invoice_series": record.invoice_series,
         "po_number": record.po_number,
         "currency": record.currency,
         "computed_total": str(record.computed_total),
@@ -306,13 +314,15 @@ _INSERT_INVOICE_SQL = """
             discount_amount, vat_rate, declared_subtotal, declared_vat, declared_total,
             computed_subtotal, computed_vat, computed_total, base_total_vnd,
             line_items, discrepancies, match_status, status,
-            idempotency_key, request_hash, created_by
+            idempotency_key, request_hash, created_by,
+            invoice_template_code, invoice_series
         ) VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s,
             %s, %s, %s, %s,
-            %s, %s, %s
+            %s, %s, %s,
+            %s, %s
         )
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING *
@@ -330,7 +340,8 @@ def _insert_invoice_with_audit(
 
     Returns `(record, created)`; `created=False` is a safe idempotent replay for a matching
     `(idempotency_key, request_hash)`. Raises `ConflictError` on idempotency payload mismatch
-    or duplicate `(vendor_tax_code, invoice_no)`.
+    or a duplicate VN e-invoice identity
+    `(vendor_tax_code, invoice_template_code, invoice_series, invoice_no)`.
     """
     params = (
         data.invoice_no,
@@ -354,13 +365,19 @@ def _insert_invoice_with_audit(
         data.idempotency_key,
         data.request_hash,
         data.created_by,
+        data.invoice_template_code,
+        data.invoice_series,
     )
     try:
         inserted = conn.execute(_INSERT_INVOICE_SQL, params).fetchone()
     except psycopg.errors.UniqueViolation as err:
         raise ConflictError(
             code="DUPLICATE_INVOICE",
-            message=f"Invoice {data.invoice_no} for vendor {data.vendor_tax_code} already exists",
+            message=(
+                f"Invoice {data.invoice_no} (template {data.invoice_template_code or '-'}, "
+                f"series {data.invoice_series or '-'}) for vendor {data.vendor_tax_code} "
+                "already exists"
+            ),
         ) from err
     except psycopg.errors.ForeignKeyViolation as err:
         raise NotFoundError(

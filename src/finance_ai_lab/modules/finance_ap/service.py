@@ -35,10 +35,18 @@ from finance_ai_lab.modules.finance_ap.schemas import (
     InvoiceValidateResponse,
 )
 
+# Optional fields added after launch: omitted from the hash when unset so Idempotency-Key
+# replays of requests stored before they existed still match their original request_hash.
+_HASH_OMIT_IF_NONE = ("invoice_template_code", "invoice_series")
+
 
 def _canonical_request_hash(payload: InvoiceCreateRequest) -> str:
+    dumped = payload.model_dump(mode="json")
+    for field in _HASH_OMIT_IF_NONE:
+        if dumped.get(field) is None:
+            dumped.pop(field, None)
     canonical = json.dumps(
-        payload.model_dump(mode="json"),
+        dumped,
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -289,6 +297,8 @@ class FinanceAPService:
                 idempotency_key=clean_key,
                 request_hash=request_hash,
                 created_by=actor.actor_id,
+                invoice_template_code=payload.invoice_template_code,
+                invoice_series=payload.invoice_series,
             )
 
         return repo.create_invoice_matched_atomic(
