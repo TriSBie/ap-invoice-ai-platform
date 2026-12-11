@@ -22,6 +22,8 @@ export function buildInvoice(
     id: 42,
     invoice_no: "INV-2026-0042",
     vendor_tax_code: "0301234567",
+    invoice_template_code: "1",
+    invoice_series: "C26TAA",
     po_number: "PO-PEB-001",
     currency: "USD",
     exchange_rate: "25400.000000",

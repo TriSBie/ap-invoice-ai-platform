@@ -26,7 +26,7 @@ const userFileSchema = z.strictObject({
 
 /**
  * Lab identity source: a JSON file of users with scrypt hashes.
- * Production replaces this class with an OIDC login (see ADR-002); nothing else changes,
+ * Production replaces this class with an OIDC login (see ADR-003); nothing else changes,
  * because the rest of the BFF only sees a PortalActor.
  */
 export class UserDirectory {

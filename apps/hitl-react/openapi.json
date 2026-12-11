@@ -2298,6 +2298,32 @@
               }
             ],
             "title": "Po Number"
+          },
+          "invoice_template_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Template Code"
+          },
+          "invoice_series": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 6,
+                "minLength": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Series"
           }
         },
         "additionalProperties": false,
@@ -2326,6 +2352,28 @@
           "vendor_tax_code": {
             "type": "string",
             "title": "Vendor Tax Code"
+          },
+          "invoice_template_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Template Code"
+          },
+          "invoice_series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Series"
           },
           "po_number": {
             "anyOf": [
@@ -2467,6 +2515,8 @@
           "id",
           "invoice_no",
           "vendor_tax_code",
+          "invoice_template_code",
+          "invoice_series",
           "po_number",
           "currency",
           "exchange_rate",

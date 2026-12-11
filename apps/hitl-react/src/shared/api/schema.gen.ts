@@ -560,6 +560,10 @@ export interface components {
             line_items: components["schemas"]["InvoiceLineItemDTO"][];
             /** Po Number */
             po_number?: string | null;
+            /** Invoice Template Code */
+            invoice_template_code?: string | null;
+            /** Invoice Series */
+            invoice_series?: string | null;
         };
         /** InvoiceDTO */
         InvoiceDTO: {
@@ -569,6 +573,10 @@ export interface components {
             invoice_no: string;
             /** Vendor Tax Code */
             vendor_tax_code: string;
+            /** Invoice Template Code */
+            invoice_template_code: string | null;
+            /** Invoice Series */
+            invoice_series: string | null;
             /** Po Number */
             po_number: string | null;
             /** Currency */

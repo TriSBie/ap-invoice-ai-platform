@@ -101,6 +101,10 @@ function InvoiceAmounts({ invoice }: { invoice: Invoice }) {
       <dl>
         <dt>Nhà cung cấp (MST)</dt>
         <dd className="mono">{invoice.vendor_tax_code}</dd>
+        <dt>Mẫu số / Ký hiệu</dt>
+        <dd className="mono">
+          {invoice.invoice_template_code ?? "—"} / {invoice.invoice_series ?? "—"}
+        </dd>
         <dt>PO</dt>
         <dd className="mono">{invoice.po_number ?? "Không gắn PO"}</dd>
         <dt>Tạm tính</dt>
