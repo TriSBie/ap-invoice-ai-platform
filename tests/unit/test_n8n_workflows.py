@@ -148,7 +148,9 @@ def test_intake_fastapi_node_contract_and_env_auth() -> None:
         body_expr = str(alert_node["parameters"]["jsonBody"])
         for field in ("severity", "status", "invoice_id", "file_sha256", "validation_errors"):
             assert field in body_expr
-        assert "http://127.0.0.1:8000/hitl" in body_expr
+        # Deep link into the React portal (served by the BFF), never the removed /hitl page.
+        assert "$env.PORTAL_BASE_URL + '/invoices/'" in body_expr
+        assert "/hitl" not in body_expr
 
 
 def test_error_handler_workflow_structure_and_incident_alert() -> None:

@@ -1,10 +1,8 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
 
 from finance_ai_lab.core.config import Settings, get_settings
 from finance_ai_lab.core.db import Database
@@ -13,8 +11,6 @@ from finance_ai_lab.core.middleware import RequestContextMiddleware
 from finance_ai_lab.modules.ai_extraction.router import router as ai_extraction_router
 from finance_ai_lab.modules.erp_integration.router import router as erp_integration_router
 from finance_ai_lab.modules.finance_ap.router import router as finance_ap_router
-
-HITL_HTML_PATH = Path(__file__).resolve().parent / "static" / "hitl.html"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,17 +62,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(finance_ap_router)
     application.include_router(ai_extraction_router)
     application.include_router(erp_integration_router)
-
-    @application.get("/hitl", response_class=HTMLResponse, tags=["Portal UI"])
-    def finance_hitl_console() -> HTMLResponse:
-        """Serves the minimal Finance Human-in-the-Loop approval & reconciliation console."""
-        return HTMLResponse(
-            content=HITL_HTML_PATH.read_text(encoding="utf-8"),
-            headers={
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
 
     @application.get("/health", tags=["System"])
     async def health_check() -> dict[str, str]:

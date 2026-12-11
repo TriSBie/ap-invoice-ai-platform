@@ -22,7 +22,7 @@ Nền tảng tự động hóa **Tiếp nhận, Trích xuất AI/OCR, Đối chi
 | **M1 — Core & Validation** | Toán học tài chính `Decimal` đa tiền tệ, chuẩn hóa MST VN (`10` / `10-3`), Auth/RBAC fail-closed, cổng CI local | `core/`, `modules/finance_ap/`, `scripts/check.ps1` |
 | **M2 — Ledger & 3-Way Match** | Lưu trữ PostgreSQL, đối chiếu PO–GRN–Invoice lũy kế trong 1 transaction có khóa PO, Idempotency Key, Optimistic Lock `409`, SoD hai tầng, chống trùng theo MST + mẫu số + ký hiệu + số hóa đơn (gắn cờ nghi trùng khi thiếu ký hiệu), bảng `erp_outbox` | `migrations/001..002`, `007`, `finance_ap/repository.py` |
 | **M3 — AI Extraction & Eval** | Upload PDF/PNG/JPEG/TXT kiểm tra magic bytes, chống trùng SHA-256, provider `local`, `gemini` & OpenAI-compatible, FinOps metrics, confidence từ check xác định, bộ 8 golden invoices (đo `false_accept_count`) | `modules/ai_extraction/`, `migrations/003..004`, `evals/` |
-| **M4 — n8n & HITL Portal** | Workflow n8n (Intake -> FastAPI -> Switch 3 nhánh -> Alert + Error Handler) và giao diện duyệt Human-in-the-Loop cho Maker/Checker | `workflows/n8n/`, giao diện `/hitl` |
+| **M4 — n8n & HITL Portal** | Workflow n8n (Intake -> FastAPI -> Switch 3 nhánh -> Alert + Error Handler) và giao diện duyệt Human-in-the-Loop cho Maker/Checker | `workflows/n8n/`, portal `apps/hitl-react` + `apps/portal-bff` (trang `/hitl` cũ đã gỡ, ADR-003) |
 | **M5 — ERP Worker & Docker** | Worker chạy Outbox Pattern đồng bộ ERP (`--once` / `--interval`), lease + fencing, retry tối đa `ERP_OUTBOX_MAX_ATTEMPTS` & reconciliation; đóng gói Docker multi-stage non-root & Compose `--profile full` | `modules/erp_integration/`, `Dockerfile`, `docker-compose.yml` |
 
 ---
@@ -60,8 +60,10 @@ docker compose up -d postgres
 
 ## 3. Giao diện, Endpoints & Ma trận Xác thực
 
-- **HITL Review Portal (Human-in-the-Loop UI):** `http://127.0.0.1:8000/hitl` — soát xét hóa đơn `AUTO_VALIDATED` / `NEEDS_FINANCE_REVIEW`, xử lý `MANUAL_ENTRY`, thực hiện Duyệt / Từ chối theo chuẩn SoD (Maker/Checker).
-- **Finance AP Portal (React):** `apps/hitl-react/` — bản có cấu trúc của portal trên (React 19 + TypeScript + Redux Toolkit/RTK Query + React Router 8, type sinh từ OpenAPI, Vitest + MSW). Chạy `npm ci; npm run dev` trong thư mục đó → `http://127.0.0.1:5173`; chi tiết ở `apps/hitl-react/README.md`.
+- **Finance AP Portal (HITL):** `http://127.0.0.1:3000` khi chạy `docker compose --profile full up` — soát xét hóa đơn `AUTO_VALIDATED` / `NEEDS_FINANCE_REVIEW`, trích xuất AI/OCR, Duyệt / Từ chối theo SoD, đồng bộ ERP.
+  - `apps/hitl-react/`: React 19 + TypeScript + Redux Toolkit/RTK Query + React Router 8, type sinh từ OpenAPI, Vitest + MSW.
+  - `apps/portal-bff/`: NestJS BFF — đăng nhập, phiên trong Redis (cookie `httpOnly`), chuyển tiếp `/api/v1/*` sang FastAPI kèm key và actor lấy từ phiên. Trình duyệt không giữ API key ([ADR-003](docs/adr/003-portal-bff.md)).
+  - Chạy dev từng phần: xem README của hai thư mục trên.
 - **Swagger / OpenAPI:** `http://127.0.0.1:8000/docs`
 - **Health Check:** `http://127.0.0.1:8000/health`
 
@@ -127,6 +129,7 @@ docker compose --profile full logs -f api erp-worker
 ```text
 finance-ai-lab/
 ├── apps/hitl-react/            # Portal React 19 + Redux Toolkit + React Router (xem README riêng)
+├── apps/portal-bff/            # NestJS BFF: đăng nhập, phiên Redis, proxy /api/v1 (xem README riêng)
 ├── docs/
 │   ├── prd/                    # Product Requirements (Personas, SoD, KPIs)
 │   ├── adr/                    # Architecture Decision Records

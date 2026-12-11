@@ -6,8 +6,8 @@ Thư mục này lưu 2 workflow n8n chuẩn GitOps (không hardcode API key hay 
    - `Webhook Intake` (`POST /webhook/ap-invoice-intake`) nhận file multipart field `file`.
    - `FastAPI AI Extract & Auto-Submit` gọi `POST http://host.docker.internal:8000/api/v1/ai-extraction/invoices?auto_submit=true` kèm header `X-API-Key: {{$env.FINANCE_N8N_API_KEY}}`, retry 3 lần (`waitBetweenTries: 2000ms`, `timeout: 30000ms`).
    - `Route by Extraction & Math Status` phân 3 nhánh:
-     - **Nhánh 1 (`SUBMITTED` + `AUTO_VALIDATED`)**: báo `info` cho Ops/Finance, sẵn sàng Checker duyệt tại `/hitl`.
-     - **Nhánh 2 (`SUBMITTED` + `NEEDS_FINANCE_REVIEW`)**: báo `warning` kèm sai lệch toán học/VAT để Kế toán AP kiểm tra tại `/hitl`.
+     - **Nhánh 1 (`SUBMITTED` + `AUTO_VALIDATED`)**: báo `info` cho Ops/Finance, sẵn sàng Checker duyệt trên portal (`portal_url` trỏ thẳng tới `/invoices/{id}`).
+     - **Nhánh 2 (`SUBMITTED` + `NEEDS_FINANCE_REVIEW`)**: báo `warning` kèm sai lệch toán học/VAT để Kế toán AP kiểm tra trên portal (`portal_url`).
      - **Nhánh 3 (`MANUAL_ENTRY` fallback)**: báo `high` khi AI confidence thấp (effective confidence: điểm model tự báo bị hạ về 0 nếu số đọc ra không cộng khớp), lỗi schema hoặc file hỏng để nhập tay.
    - Các node Alert đều bật `continueOnFail: true` để việc thiếu `OPS_ALERT_WEBHOOK_URL` không làm gãy luồng tiếp nhận.
    - `Respond to Webhook` trả JSON gọn: `{ok, extraction_id, status, linked_invoice_id, deduplicated}`.
@@ -27,6 +27,8 @@ FINANCE_N8N_API_KEY=<paste-same-value-as-N8N_API_KEY>
 # Webhook nhận cảnh báo Ops/Finance (Discord / Slack / Telegram proxy / webhook.site)
 # Có thể để trống khi test local vì các node Alert bật continueOnFail=true
 OPS_ALERT_WEBHOOK_URL=https://webhook.site/<your-test-id>
+# Portal React + BFF (link trong cảnh báo). Bắt buộc: thiếu biến này link hiện "undefined/..."
+PORTAL_BASE_URL=http://127.0.0.1:3000
 
 # Cho phép biểu thức $env.* trong n8n nếu instance đang bật chặn đọc env mặc định
 N8N_BLOCK_ENV_ACCESS_IN_NODE=false
@@ -91,7 +93,7 @@ curl.exe -sS -X POST `
   http://localhost:5678/webhook/ap-invoice-intake
 ```
 
-Kết quả mong đợi: đi vào nhánh **Notify Ops / Finance (Needs Review)** với `severity: "warning"` và dẫn link `http://127.0.0.1:8000/hitl`.
+Kết quả mong đợi: đi vào nhánh **Notify Ops / Finance (Needs Review)** với `severity: "warning"` và `portal_url` dạng `$PORTAL_BASE_URL/invoices/{id}`.
 
 ### 3.4. Nhánh fallback `MANUAL_ENTRY` (ảnh mờ / confidence thấp)
 

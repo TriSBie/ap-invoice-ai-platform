@@ -1601,28 +1601,6 @@
         }
       }
     },
-    "/hitl": {
-      "get": {
-        "tags": [
-          "Portal UI"
-        ],
-        "summary": "Finance Hitl Console",
-        "description": "Serves the minimal Finance Human-in-the-Loop approval & reconciliation console.",
-        "operationId": "finance_hitl_console_hitl_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/health": {
       "get": {
         "tags": [

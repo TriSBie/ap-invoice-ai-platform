@@ -53,9 +53,9 @@
               "type": "string"
             },
             {
-              "id": "err-hitl-url",
-              "name": "hitl_url",
-              "value": "http://127.0.0.1:8000/hitl",
+              "id": "err-portal-url",
+              "name": "portal_url",
+              "value": "={{$env.PORTAL_BASE_URL}}",
               "type": "string"
             },
             {
@@ -83,7 +83,7 @@
         "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ severity: $json.severity, event: 'N8N_WORKFLOW_INCIDENT', message: 'Sự cố pipeline AP Invoice trên n8n — cần Ops kiểm tra ngay.', workflow_name: $json.workflow_name, failed_node: $json.failed_node, error_message: $json.error_message, execution_id: $json.execution_id, execution_url: $json.execution_url, hitl_url: $json.hitl_url, occurred_at: $json.occurred_at }) }}",
+        "jsonBody": "={{ JSON.stringify({ severity: $json.severity, event: 'N8N_WORKFLOW_INCIDENT', message: 'Sự cố pipeline AP Invoice trên n8n — cần Ops kiểm tra ngay.', workflow_name: $json.workflow_name, failed_node: $json.failed_node, error_message: $json.error_message, execution_id: $json.execution_id, execution_url: $json.execution_url, portal_url: $json.portal_url, occurred_at: $json.occurred_at }) }}",
         "options": {
           "timeout": 10000
         }

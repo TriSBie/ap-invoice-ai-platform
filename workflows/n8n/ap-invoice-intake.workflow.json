@@ -155,7 +155,7 @@
         "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ severity: 'info', event: 'AP_INVOICE_AUTO_VALIDATED', message: 'Hóa đơn AP đã trích xuất & đối chiếu 3-Way Match hợp lệ (AUTO_VALIDATED), sẵn sàng Checker duyệt trên HITL.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'AUTO_VALIDATED', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "jsonBody": "={{ JSON.stringify({ severity: 'info', event: 'AP_INVOICE_AUTO_VALIDATED', message: 'Hóa đơn AP đã trích xuất & đối chiếu 3-Way Match hợp lệ (AUTO_VALIDATED), sẵn sàng Checker duyệt trên HITL.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'AUTO_VALIDATED', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], portal_url: $json.linked_invoice_id ? $env.PORTAL_BASE_URL + '/invoices/' + $json.linked_invoice_id : $env.PORTAL_BASE_URL + '/extraction' }) }}",
         "options": {
           "timeout": 10000
         }
@@ -176,7 +176,7 @@
         "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ severity: 'warning', event: 'AP_INVOICE_NEEDS_FINANCE_REVIEW', message: 'Cảnh báo lệch toán học / VAT / 3-Way Match PO-GRN (NEEDS_FINANCE_REVIEW) — Kế toán AP cần soát xét trên HITL trước khi duyệt.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'NEEDS_FINANCE_REVIEW', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: ($json.validation_errors ?? []).concat($json.linked_invoice_discrepancies ?? [], $json.math_preview?.discrepancies ?? []), hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "jsonBody": "={{ JSON.stringify({ severity: 'warning', event: 'AP_INVOICE_NEEDS_FINANCE_REVIEW', message: 'Cảnh báo lệch toán học / VAT / 3-Way Match PO-GRN (NEEDS_FINANCE_REVIEW) — Kế toán AP cần soát xét trên HITL trước khi duyệt.', status: $json.status, invoice_status: $json.linked_invoice_status ?? $json.math_preview?.suggested_status ?? 'NEEDS_FINANCE_REVIEW', extraction_id: $json.id, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256, deduplicated: Boolean($json.deduplicated), validation_errors: ($json.validation_errors ?? []).concat($json.linked_invoice_discrepancies ?? [], $json.math_preview?.discrepancies ?? []), portal_url: $json.linked_invoice_id ? $env.PORTAL_BASE_URL + '/invoices/' + $json.linked_invoice_id : $env.PORTAL_BASE_URL + '/extraction' }) }}",
         "options": {
           "timeout": 10000
         }
@@ -197,7 +197,7 @@
         "url": "={{$env.OPS_ALERT_WEBHOOK_URL}}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ severity: 'high', event: 'AP_INVOICE_MANUAL_ENTRY', message: 'AI không đạt ngưỡng tin cậy hoặc lỗi schema (MANUAL_ENTRY) — cần nhập liệu thủ công tại HITL.', status: $json.status ?? 'MANUAL_ENTRY', math_status: $json.math_preview?.suggested_status ?? null, extraction_id: $json.id ?? null, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256 ?? null, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], hitl_url: 'http://127.0.0.1:8000/hitl' }) }}",
+        "jsonBody": "={{ JSON.stringify({ severity: 'high', event: 'AP_INVOICE_MANUAL_ENTRY', message: 'AI không đạt ngưỡng tin cậy hoặc lỗi schema (MANUAL_ENTRY) — cần nhập liệu thủ công tại HITL.', status: $json.status ?? 'MANUAL_ENTRY', math_status: $json.math_preview?.suggested_status ?? null, extraction_id: $json.id ?? null, invoice_id: $json.linked_invoice_id ?? null, file_sha256: $json.file_sha256 ?? null, deduplicated: Boolean($json.deduplicated), validation_errors: $json.validation_errors ?? [], portal_url: $json.linked_invoice_id ? $env.PORTAL_BASE_URL + '/invoices/' + $json.linked_invoice_id : $env.PORTAL_BASE_URL + '/extraction' }) }}",
         "options": {
           "timeout": 10000
         }
