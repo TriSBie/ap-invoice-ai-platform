@@ -1,0 +1,29 @@
+.badge {
+  display: inline-block;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--tone, var(--border));
+  border-radius: 999px;
+  color: var(--tone, var(--text-muted));
+  font: 600 11px/1.6 var(--font-mono);
+  white-space: nowrap;
+}
+
+.neutral {
+  --tone: var(--text-muted);
+}
+
+.info {
+  --tone: var(--info);
+}
+
+.success {
+  --tone: var(--success);
+}
+
+.warning {
+  --tone: var(--warning);
+}
+
+.danger {
+  --tone: var(--danger);
+}

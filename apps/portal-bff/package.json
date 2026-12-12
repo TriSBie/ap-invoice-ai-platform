@@ -1,0 +1,54 @@
+{
+  "name": "portal-bff",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Backend-for-Frontend of the Finance AP portal: login, Redis sessions, FastAPI proxy",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "dev": "node --watch --env-file-if-exists=.env --import @swc-node/register/esm-register src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "hash-password": "npm run build && node dist/cli/hash-password.js",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "connect-redis": "^11.0.0",
+    "express": "^5.3.0",
+    "express-session": "^1.19.0",
+    "redis": "^6.4.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/testing": "^12.6.3",
+    "@swc-node/register": "^1.12.1",
+    "@swc/core": "^1.16.30",
+    "@types/express": "^5.0.6",
+    "@types/express-session": "^1.19.0",
+    "@types/node": "^22.20.8",
+    "@types/supertest": "^7.2.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "supertest": "^7.3.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "unplugin-swc": "^2.0.0",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

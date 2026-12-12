@@ -18,5 +18,10 @@ max_line_length = 100
 indent_style = space
 indent_size = 2
 
+# Node apps (apps/hitl-react, apps/portal-bff): Prettier reads these values.
+[*.{ts,tsx,js,mjs,cjs,css}]
+indent_style = space
+indent_size = 2
+
 [*.md]
 trim_trailing_whitespace = false
