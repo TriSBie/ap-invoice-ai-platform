@@ -115,12 +115,17 @@ _PROMPT_INJECTION_RE = re.compile(
 )
 
 
-def estimate_cost_usd(model_name: str, input_tokens: int, output_tokens: int) -> Decimal:
-    """Computes FinOps estimated USD cost using Decimal (never float)."""
+def estimate_cost_usd(model_name: str, input_tokens: int, output_tokens: int) -> Decimal | None:
+    """Computes FinOps estimated USD cost using Decimal (never float).
+
+    Returns None when the model has no configured pricing: an unknown price
+    must never be reported as $0, because a paid endpoint with an unlisted
+    model would otherwise look free in FinOps metrics while still billing.
+    """
     rates = MODEL_PRICING_PER_MILLION.get(model_name)
     if rates is None:
         logger.warning("No token pricing configured for model %r", model_name)
-        return Decimal("0.000000")
+        return None
     input_rate, output_rate = rates
     in_cost = (Decimal(input_tokens) * input_rate) / ONE_MILLION
     out_cost = (Decimal(output_tokens) * output_rate) / ONE_MILLION
@@ -135,7 +140,7 @@ class ProviderRawResult:
     raw_text: str | None
     input_tokens: int
     output_tokens: int
-    estimated_cost_usd: Decimal
+    estimated_cost_usd: Decimal | None
     latency_ms: int
     error: str | None = None
 

@@ -68,6 +68,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AI_BASE_URL and AI_API_KEY are required when AI_PROVIDER=openai_compatible"
             )
+        if self.ai_min_confidence == 0 and self.ai_provider != "local":
+            raise ValueError(
+                "AI_MIN_CONFIDENCE must be > 0 for non-local providers; "
+                "the confidence gate must not be disabled on a paid path"
+            )
         if self.db_pool_min_size > self.db_pool_max_size:
             raise ValueError("DB_POOL_MIN_SIZE must be less than or equal to DB_POOL_MAX_SIZE")
         return self

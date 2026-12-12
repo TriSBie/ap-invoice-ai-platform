@@ -52,7 +52,9 @@ def test_estimate_cost_usd_uses_exact_decimal_math() -> None:
 
 
 def test_estimate_cost_warns_on_missing_pricing(caplog: pytest.LogCaptureFixture) -> None:
-    assert estimate_cost_usd("unknown-model", 10, 20) == Decimal("0.000000")
+    # Unknown pricing must surface as None (unknown), never as a fabricated $0,
+    # otherwise a paid endpoint with an unlisted model looks free in FinOps.
+    assert estimate_cost_usd("unknown-model", 10, 20) is None
     assert "No token pricing configured for model 'unknown-model'" in caplog.text
 
 
@@ -65,6 +67,29 @@ def test_settings_require_gemini_api_key_when_provider_is_gemini() -> None:
             ai_provider="gemini",
             gemini_api_key=None,
         )
+
+
+def test_settings_reject_zero_confidence_on_paid_provider() -> None:
+    with pytest.raises(ValidationError, match="AI_MIN_CONFIDENCE"):
+        Settings(
+            _env_file=None,
+            n8n_api_key=KEY_A,
+            portal_api_key=KEY_B,
+            ai_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            ai_min_confidence=Decimal("0"),
+        )
+
+
+def test_settings_allow_zero_confidence_on_local_provider() -> None:
+    settings = Settings(
+        _env_file=None,
+        n8n_api_key=KEY_A,
+        portal_api_key=KEY_B,
+        ai_provider="local",
+        ai_min_confidence=Decimal("0"),
+    )
+    assert settings.ai_min_confidence == Decimal("0")
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,7 @@ class CreateExtractionData:
     confidence: Decimal
     input_tokens: int
     output_tokens: int
-    estimated_cost_usd: Decimal
+    estimated_cost_usd: Decimal | None
     latency_ms: int
     raw_output: dict[str, Any] | None
     extracted_payload: dict[str, Any] | None
@@ -45,7 +45,7 @@ class ExtractionRecord:
     confidence: Decimal
     input_tokens: int
     output_tokens: int
-    estimated_cost_usd: Decimal
+    estimated_cost_usd: Decimal | None
     latency_ms: int
     raw_output: dict[str, Any] | None
     extracted_payload: dict[str, Any] | None
@@ -67,6 +67,7 @@ class ExtractionMetricsSummary:
     total_output_tokens: int
     total_estimated_cost_usd: Decimal
     avg_latency_ms: int
+    unknown_cost_count: int = 0
 
 
 class ExtractionRepository(Protocol):
@@ -103,7 +104,11 @@ def _row_to_record(row: dict[str, Any]) -> ExtractionRecord:
         confidence=Decimal(str(row["confidence"])),
         input_tokens=int(row["input_tokens"]),
         output_tokens=int(row["output_tokens"]),
-        estimated_cost_usd=Decimal(str(row["estimated_cost_usd"])),
+        estimated_cost_usd=(
+            Decimal(str(row["estimated_cost_usd"]))
+            if row["estimated_cost_usd"] is not None
+            else None
+        ),
         latency_ms=int(row["latency_ms"]),
         raw_output=dict(row["raw_output"]) if row["raw_output"] is not None else None,
         extracted_payload=(
@@ -306,12 +311,13 @@ class PostgresExtractionRepository:
                     COALESCE(SUM(input_tokens), 0)::int AS total_input_tokens,
                     COALESCE(SUM(output_tokens), 0)::int AS total_output_tokens,
                     COALESCE(SUM(estimated_cost_usd), 0) AS total_estimated_cost_usd,
+                    COUNT(*) FILTER (WHERE estimated_cost_usd IS NULL)::int AS unknown_cost_count,
                     COALESCE(ROUND(AVG(latency_ms))::int, 0) AS avg_latency_ms
                 FROM ai_extractions
                 """
             ).fetchone()
         if row is None:  # pragma: no cover
-            return ExtractionMetricsSummary(0, 0, 0, 0, 0, 0, Decimal("0.000000"), 0)
+            return ExtractionMetricsSummary(0, 0, 0, 0, 0, 0, Decimal("0.000000"), 0, 0)
         return ExtractionMetricsSummary(
             total_extractions=int(row["total_extractions"]),
             extracted_count=int(row["extracted_count"]),
@@ -321,4 +327,5 @@ class PostgresExtractionRepository:
             total_output_tokens=int(row["total_output_tokens"]),
             total_estimated_cost_usd=Decimal(str(row["total_estimated_cost_usd"])),
             avg_latency_ms=int(row["avg_latency_ms"]),
+            unknown_cost_count=int(row["unknown_cost_count"]),
         )

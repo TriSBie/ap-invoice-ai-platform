@@ -110,7 +110,7 @@ class ExtractionDTO(BaseModel):
     confidence: Decimal
     input_tokens: int
     output_tokens: int
-    estimated_cost_usd: Decimal
+    estimated_cost_usd: Decimal | None
     latency_ms: int
     extracted_payload: dict[str, Any] | None
     validation_errors: list[str]
@@ -132,3 +132,4 @@ class ExtractionMetricsSummaryDTO(BaseModel):
     total_output_tokens: int
     total_estimated_cost_usd: Decimal
     avg_latency_ms: int
+    unknown_cost_count: int = 0
