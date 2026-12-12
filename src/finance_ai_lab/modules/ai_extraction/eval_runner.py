@@ -1,4 +1,5 @@
 import difflib
+import hashlib
 import json
 import time
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ import pypdfium2  # type: ignore[import-untyped]
 
 from finance_ai_lab.core.security import ActorContext, ActorRole
 from finance_ai_lab.modules.ai_extraction.providers import (
+    INVOICE_EXTRACTION_PROMPT,
+    OPENAI_JSON_SYSTEM_PROMPT,
     InvoiceExtractorProvider,
     ocr_invoice_text,
 )
@@ -274,8 +277,17 @@ def _provider_model_and_prompt(service: AIExtractionService) -> tuple[str, str]:
     return (str(model) if model else "unknown-model", str(prompt) if prompt else "unknown-prompt")
 
 
+def _prompt_fingerprint() -> str:
+    digest = hashlib.sha256(
+        (INVOICE_EXTRACTION_PROMPT + "\n" + OPENAI_JSON_SYSTEM_PROMPT).encode("utf-8")
+    ).hexdigest()
+    return digest[:8]
+
+
 def _cache_key(branch: str, case_id: str, level: str, model: str, prompt: str) -> str:
-    raw = f"{branch}__{case_id}__{level}__{model}__{prompt}"
+    # The prompt-text fingerprint is part of the key: editing a prompt must
+    # invalidate cached raw results even if prompt_version was not bumped.
+    raw = f"{branch}__{case_id}__{level}__{model}__{prompt}__p{_prompt_fingerprint()}"
     return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in raw)
 
 

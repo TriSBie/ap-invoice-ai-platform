@@ -6,7 +6,11 @@ from typing import Any, cast
 
 import pytest
 
-from finance_ai_lab.modules.ai_extraction.eval_runner import run_einvoice_eval
+from finance_ai_lab.modules.ai_extraction.eval_runner import (
+    _cache_key,
+    _prompt_fingerprint,
+    run_einvoice_eval,
+)
 from finance_ai_lab.modules.ai_extraction.service import AIExtractionService
 
 EXPECTED = {
@@ -98,6 +102,12 @@ def _write_manifest(tmp_path: Path, *, synthetic: bool = True) -> Path:
     manifest_path = generated / "manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     return manifest_path
+
+
+def test_cache_key_embeds_prompt_fingerprint() -> None:
+    key = _cache_key("xml", "c1", "xml", "some-model", "v1")
+    assert f"p{_prompt_fingerprint()}" in key
+    assert len(_prompt_fingerprint()) == 8
 
 
 def test_synthetic_guard_refuses_non_synthetic_manifest(tmp_path: Path) -> None:
