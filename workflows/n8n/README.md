@@ -62,7 +62,7 @@ docker compose up -d --force-recreate
 
 ### Workflow email intake (`ap-invoice-email-intake.workflow.json`, PRD-002 T-210)
 
-Luồng: `Email Trigger (IMAP)` (chỉ thư UNSEEN, đánh dấu đã đọc) -> `Split Attachments` (giữ `.xml/.pdf/.png/.jpg/.jpeg/.zip`, bỏ logo chữ ký < 10 KB) -> `Is ZIP Archive?` -> `Unzip Archive` (Compression decompress) -> `Pick One File Per Email` (gom theo `messageId`, ưu tiên XML) -> `Send To Intake Webhook` (`POST http://localhost:5678/webhook/ap-invoice-intake`,multipart). File JSON GitOps mang credential placeholder `REPLACE_WITH_GREENMAIL_CREDENTIAL_ID` — thông tin IMAP chỉ nằm trong n8n Credentials (E2), không nằm trong file.
+Luồng: `Email Trigger (IMAP)` (chỉ thư UNSEEN, đánh dấu đã đọc) -> `Split Attachments` (tách từng đính kèm thành một item) -> `Is ZIP Archive?` -> `Unzip Archive` (Compression decompress) -> `Preserve Candidates And Flag Review` (bung mọi file đã giải nén, giữ mọi ứng viên, gắn cờ review khi mơ hồ) -> `Send To Intake Webhook` (`POST http://localhost:5678/webhook/ap-invoice-intake`,multipart, mỗi item một file ở binary field `data`). File JSON GitOps mang credential placeholder `REPLACE_WITH_GREENMAIL_CREDENTIAL_ID` — thông tin IMAP chỉ nằm trong n8n Credentials (E2), không nằm trong file.
 
 Thiết lập lab với GreenMail:
 
@@ -72,6 +72,18 @@ python scripts/send_test_emails.py              # 5 kịch bản: XML+PDF, PDF, 
 ```
 
 Trong n8n UI: tạo credential IMAP tên `GreenMail IMAP (lab)` (host `host.docker.internal` khi n8n chạy Docker cùng máy, port `3143`, user `ap-lab@example.com`, TLS tắt), chọn credential đó cho node Email Trigger sau khi import file, gắn Error Workflow `PEB AP Invoice Error Handler`, Save rồi Active. Lưu ý: không dùng địa chỉ người gửi để xác thực — xác thực nguồn gốc là chữ ký XML (PRD-002 E4); chỉ nối GreenMail này, tuyệt đối không nối hộp thư thật khi đang dùng Gemini/free-tier key.
+
+### Chính sách chống mất hồ sơ của email intake (quan trọng khi vận hành)
+
+Nguyên tắc: thà thừa một file phải rà soát còn hơn thiếu một hóa đơn không ai biết. Cấu hình này cố ý **không** tự đoán trùng lặp từ tên file, kích thước hay tiêu đề mail:
+
+- **Chỉ có một trường hợp bị loại**, ở cả `Split Attachments` lẫn file nằm trong ZIP: ảnh raster (`.png/.jpg/.jpeg`) nhỏ hơn 10 KB **và** tên file chỉ gồm các token trang trí có chữ tường minh `logo`/`signature` (ví dụ `logo.png`, `company-logo.jpg`). Kích thước một mình không bao giờ đủ để loại file — một PDF hóa đơn thật 5 KB, ảnh scan 3 KB hay file tên `signature-scan.png` đều được giữ và gắn cờ `small-visual-file`/`possible-decoration-name`. Giới hạn trung thực: heuristic này nhìn vào *tên file*, nên một ảnh hóa đơn < 10 KB mà nhà cung cấp đặt tên thuần `logo.png` vẫn có thể bị loại; khi điều tra hồ sơ thiếu, hãy kiểm tra lại hộp thư gốc trước khi kết luận.
+- **Không bao giờ loại file chỉ vì cùng stem**: `invoice-001.xml` cạnh `invoice-001.pdf`, hay hai PDF khác nhau cùng tên `inv.pdf` trong một mail, đều được chuyển tiếp cả hai và gắn `same-stem-ambiguous` + `needsReview: true`. Hệ quả phải thừa nhận: một rendition thật (PDF render của XML) sẽ vào intake hai lần và thành hai extraction; downstream chỉ tự chặn được file *giống hệt từng byte* bằng SHA-256, còn trùng khác nội dung thì Kế toán phải đối chiếu số hóa đơn ở bước review. Workflow này không có bằng chứng nội dung để tự quyết thay.
+- **Định danh theo từng mail, không theo tiêu đề**: dùng `messageId`/`message_id`/`uid` nếu có; thiếu thì dùng vị trí mail trong lần chạy (`mail-0`, `mail-1`, ...) và gắn `ambiguous-message-identity`. Hai mail khác nhau trùng tiêu đề "April invoices" không bao giờ bị gộp.
+- **MIME suy từ đuôi file, không tin mail gửi**: `.xml` → `application/xml`, `.pdf` → `application/pdf`, `.png` → `image/png`, `.jpg/.jpeg` → `image/jpeg`, `.zip` → `application/zip`, ghi vào cả `json.mime` và `binary.mimeType` gửi đi (mail thường gửi `application/octet-stream` cho mọi thứ).
+- **File lạ/mơ hồ đi đường hiển thị, không im lặng**: đuôi không thuộc danh sách hỗ trợ, file 0 byte, ZIP lồng ZIP, thiếu định danh mail đều được chuyển tiếp kèm `needsReview: true` và `reviewReasons` (ví dụ `unsupported-extension`, `nested-archive`) để intake từ chối/đẩy `MANUAL_ENTRY` một cách nhìn thấy được, thay vì workflow chạy "thành công" trong khi đã nuốt mất file.
+- **ZIP member chịu cùng chính sách theo đường dẫn đầy đủ trong ZIP**: đuôi/stem lấy từ basename sau dấu `/` cuối nên thư mục chấm như `2026.v1/` không tạo đuôi giả; cùng stem ở hai thư mục khác nhau trong ZIP không bị gộp/xóa. Chỉ mở một cấp ZIP: ZIP lồng được chuyển tiếp (gắn `nested-archive`) chứ không tự mở tiếp.
+- **Giới hạn nhìn thấy khi vận hành**: node HTTP chỉ gửi binary `file` nên `needsReview`/`reviewReasons` là cờ để đọc trong dữ liệu execution của n8n khi điều tra, không được truyền sang intake webhook; muốn intake tự xếp hàng review theo các cờ này thì phải nối thêm ở bước tích hợp sau. Trigger đọc thư UNSEEN rồi đánh dấu đã đọc, nên mail gửi intake lỗi không được tự lấy lại — chạy lại execution sẽ gửi lại các file đó và dựa vào SHA-256 downstream để chống trùng khi replay.
 
 ## 3. Kiểm thử End-to-End (Windows PowerShell)
 

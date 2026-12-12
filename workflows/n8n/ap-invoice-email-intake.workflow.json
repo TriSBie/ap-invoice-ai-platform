@@ -15,7 +15,10 @@
       "name": "Email Trigger (IMAP)",
       "type": "n8n-nodes-base.emailReadImap",
       "typeVersion": 2.2,
-      "position": [0, 300],
+      "position": [
+        0,
+        300
+      ],
       "credentials": {
         "imap": {
           "id": "REPLACE_WITH_GREENMAIL_CREDENTIAL_ID",
@@ -34,13 +37,16 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const SUPPORTED = ['.xml', '.pdf', '.png', '.jpg', '.jpeg', '.zip'];\nconst MIN_BYTES = 10 * 1024;\nconst out = [];\nfor (const item of $input.all()) {\n  const meta = item.json || {};\n  const messageId = String(meta.messageId || meta.message_id || meta.uid || meta.subject || 'unknown');\n  const fromText = meta.from && meta.from.text ? meta.from.text : String(meta.from || '');\n  const binary = item.binary || {};\n  for (const entry of Object.entries(binary)) {\n    const bin = entry[1];\n    const filename = String(bin.fileName || entry[0]);\n    const lower = filename.toLowerCase();\n    const dot = lower.lastIndexOf('.');\n    const ext = dot >= 0 ? lower.slice(dot) : '';\n    const size = Number(bin.fileSize || 0);\n    if (!SUPPORTED.includes(ext)) continue;\n    if (ext !== '.zip' && size > 0 && size < MIN_BYTES) continue;\n    out.push({\n      json: { messageId: messageId, from: fromText, filename: filename, mime: String(bin.mimeType || ''), size: size },\n      binary: { data: bin },\n      pairedItem: { item: out.length },\n    });\n  }\n}\nreturn out;"
+        "jsCode": "// Loss prevention: expand every attachment of every mail into its own\n// item. Nothing is dropped on filename stem, size, or subject alone. The\n// only drop in this workflow is a tiny raster image whose filename tokens\n// are all decoration words and include an explicit logo/signature token\n// (for example logo.png or company-logo.jpg); every other candidate is\n// forwarded and flagged needsReview when it is unsupported, unusually\n// small, zero-size, ambiguously identified, or shares a stem.\n//\n// MIME is derived from the supported extension, never trusted from the\n// attachment metadata (mailers routinely send application/octet-stream).\n//\n// Message identity: a stable id (messageId/message_id/uid) when the mail\n// carries one, otherwise this execution's mail position, flagged as\n// ambiguous. Independent mails are never merged by a shared subject line.\n//\n// Limits:\n// - Duplicates: same-stem files with different content (for example an\n//   XML and a PDF rendition, or two different PDFs both named inv.pdf)\n//   are both forwarded. Filename metadata cannot prove they are the same\n//   invoice, so de-duplication is downstream -- byte-identical files by\n//   the intake SHA-256 check, everything else by human review.\n// - Archive: this node runs before Unzip Archive; ZIP members get the\n//   same policy in the next Code node. One unzip level only.\n// - Replay: the IMAP trigger fetches UNSEEN mail and marks it read, so a\n//   failed intake POST is not re-fetched automatically. Re-running an\n//   execution replays this pure function and re-POSTs the files; replay\n//   de-duplication relies on the intake SHA-256 check.\nconst EXT_MIME = { '.xml': 'application/xml', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.zip': 'application/zip' };\nconst SUPPORTED = Object.keys(EXT_MIME);\nconst VISUAL = ['.pdf', '.png', '.jpg', '.jpeg'];\nconst RASTER = ['.png', '.jpg', '.jpeg'];\nconst SMALL_BYTES = 10 * 1024;\nfunction parseName(filename) {\n  const normalized = String(filename || '').replace(/\\\\/g, '/');\n  const slash = normalized.lastIndexOf('/');\n  const dir = slash >= 0 ? normalized.slice(0, slash).toLowerCase() : '';\n  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;\n  const lower = base.toLowerCase();\n  const dot = lower.lastIndexOf('.');\n  const ext = dot >= 0 ? lower.slice(dot) : '';\n  const stem = dot >= 0 ? lower.slice(0, dot) : lower;\n  return { dir, base, ext, stem, tokens: stem.split(/[^a-z0-9]+/).filter(Boolean) };\n}\nfunction isExplicitDecoration(parsed, size) {\n  if (!RASTER.includes(parsed.ext)) return false;\n  if (!(size > 0 && size < SMALL_BYTES)) return false;\n  const allowed = ['logo', 'signature', 'signatures', 'sig', 'company', 'supplier', 'vendor', 'email', 'header', 'footer', 'banner'];\n  const explicit = ['logo', 'signature', 'signatures', 'sig'];\n  return parsed.tokens.length > 0 && parsed.tokens.every((t) => allowed.includes(t)) && parsed.tokens.some((t) => explicit.includes(t));\n}\nfunction hasDecorationToken(parsed) {\n  return parsed.tokens.some((t) => ['logo', 'signature', 'signatures', 'sig'].includes(t));\n}\nfunction mimeFor(ext, fallback) {\n  return EXT_MIME[ext] || fallback || 'application/octet-stream';\n}\nconst candidates = [];\nconst items = $input.all();\nfor (let mailIndex = 0; mailIndex < items.length; mailIndex++) {\n  const item = items[mailIndex];\n  const meta = item.json || {};\n  const stableId = meta.messageId || meta.message_id || meta.uid;\n  const messageId = stableId ? String(stableId) : `mail-${mailIndex}`;\n  const fromText = meta.from && meta.from.text ? meta.from.text : String(meta.from || '');\n  const binary = item.binary || {};\n  for (const entry of Object.entries(binary)) {\n    const bin = entry[1];\n    const filename = String((bin && bin.fileName) || entry[0]);\n    const parsed = parseName(filename);\n    const size = Number((bin && bin.fileSize) || 0);\n    // The single evidenced drop: see header comment. Size alone, a\n    // same-stem name alone, or an unsupported extension never drop here.\n    if (isExplicitDecoration(parsed, size)) continue;\n    const reasons = [];\n    if (!stableId) reasons.push('ambiguous-message-identity');\n    if (!SUPPORTED.includes(parsed.ext)) reasons.push('unsupported-extension');\n    if (VISUAL.includes(parsed.ext) && size > 0 && size < SMALL_BYTES) reasons.push('small-visual-file');\n    if (VISUAL.includes(parsed.ext) && size === 0) reasons.push('unknown-or-zero-size');\n    if (RASTER.includes(parsed.ext) && hasDecorationToken(parsed)) reasons.push('possible-decoration-name');\n    candidates.push({ mailIndex, messageId, fromText, bin, filename, parsed, size, reasons });\n  }\n}\nconst stemCounts = new Map();\nfor (const c of candidates) {\n  if (!c.parsed.stem) continue;\n  const key = `${c.messageId}\\u0000${c.parsed.dir}\\u0000${c.parsed.stem}`;\n  stemCounts.set(key, (stemCounts.get(key) || 0) + 1);\n}\nconst out = [];\nfor (const c of candidates) {\n  if (c.parsed.stem) {\n    const key = `${c.messageId}\\u0000${c.parsed.dir}\\u0000${c.parsed.stem}`;\n    if ((stemCounts.get(key) || 0) > 1) c.reasons.push('same-stem-ambiguous');\n  }\n  const mime = mimeFor(c.parsed.ext, c.bin && c.bin.mimeType);\n  const reasons = [...new Set(c.reasons)];\n  out.push({\n    json: { messageId: c.messageId, from: c.fromText, filename: c.filename, mime, size: c.size, extension: c.parsed.ext, needsReview: reasons.length > 0, reviewReasons: reasons },\n    binary: { data: c.bin ? Object.assign({}, c.bin, { mimeType: mime }) : c.bin },\n    pairedItem: { item: c.mailIndex },\n  });\n}\nreturn out;"
       },
       "id": "a1b2c3d4-0011-4000-8000-000000000011",
       "name": "Split Attachments",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [260, 300]
+      "position": [
+        260,
+        300
+      ]
     },
     {
       "parameters": {
@@ -71,7 +77,10 @@
       "name": "Is ZIP Archive?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [520, 300]
+      "position": [
+        520,
+        300
+      ]
     },
     {
       "parameters": {
@@ -83,18 +92,24 @@
       "name": "Unzip Archive",
       "type": "n8n-nodes-base.compression",
       "typeVersion": 1,
-      "position": [740, 220]
+      "position": [
+        740,
+        220
+      ]
     },
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const byMessage = new Map();\nfor (const item of $input.all()) {\n  const key = String((item.json && item.json.messageId) || 'unknown');\n  if (!byMessage.has(key)) byMessage.set(key, []);\n  byMessage.get(key).push(item);\n}\nfunction rank(item) {\n  const name = String((item.json && item.json.filename) || '').toLowerCase();\n  if (name.endsWith('.xml')) return 0;\n  if (name.endsWith('.zip')) return 1;\n  return 2;\n}\nconst out = [];\nfor (const entry of byMessage.entries()) {\n  const messageId = entry[0];\n  const items = entry[1].slice().sort((a, b) => rank(a) - rank(b));\n  const chosen = items[0];\n  const bin = chosen.binary ? (chosen.binary.data || Object.values(chosen.binary)[0]) : undefined;\n  const filename = String((chosen.json && chosen.json.filename) || (bin && bin.fileName) || 'invoice');\n  out.push({\n    json: { messageId: messageId, filename: filename, from: String((chosen.json && chosen.json.from) || '') },\n    binary: bin ? { data: bin } : undefined,\n    pairedItem: { item: 0 },\n  });\n}\nreturn out;"
+        "jsCode": "// Loss prevention: keep every candidate; drop nothing on stem or size.\n// Direct attachments arrive one per item (Split Attachments), while\n// Unzip Archive emits one item holding every extracted file under binary\n// keys extracted_0..N, so expand all binary entries first and apply the\n// same policy Split used -- ZIP members previously bypassed it. The only\n// drop remains the evidenced one from Split's header: a tiny raster whose\n// filename tokens are all decoration words with an explicit logo or\n// signature token. Same-stem files (XML+PDF renditions, or distinct\n// documents in one archive folder) are all forwarded and flagged\n// same-stem-ambiguous for downstream de-duplication/review; two members\n// in different ZIP folders never share a stem group.\n//\n// ZIP member paths: extension, stem, and tokens come from the basename\n// after the last slash, so a dotted folder (2026.v1/) cannot fake an\n// extension and members keep their full path as the forwarded filename.\n//\n// MIME is re-derived from the supported extension on both the json and\n// the binary forwarded to the intake HTTP node, so a member arriving as\n// application/octet-stream is still sent with its real content type.\n//\n// Limits:\n// - Pairing/duplicates are not decided here: filename metadata cannot\n//   prove two same-stem files are one invoice. Byte-identical files are\n//   caught downstream by SHA-256; different-content renditions both\n//   arrive and need downstream review. The HTTP node sends only the\n//   binary file, so needsReview/reviewReasons are execution-visible\n//   flags, not fields transmitted to intake.\n// - One unzip level only: a nested .zip member is forwarded flagged\n//   nested-archive (intake visibly rejects or manually enters it).\n// - Replay: pure function of its inputs; re-running re-POSTs the same\n//   files and relies on the intake SHA-256 check for de-duplication.\nconst EXT_MIME = { '.xml': 'application/xml', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.zip': 'application/zip' };\nconst SUPPORTED = Object.keys(EXT_MIME);\nconst VISUAL = ['.pdf', '.png', '.jpg', '.jpeg'];\nconst RASTER = ['.png', '.jpg', '.jpeg'];\nconst SMALL_BYTES = 10 * 1024;\nfunction parseName(filename) {\n  const normalized = String(filename || '').replace(/\\\\/g, '/');\n  const slash = normalized.lastIndexOf('/');\n  const dir = slash >= 0 ? normalized.slice(0, slash).toLowerCase() : '';\n  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;\n  const lower = base.toLowerCase();\n  const dot = lower.lastIndexOf('.');\n  const ext = dot >= 0 ? lower.slice(dot) : '';\n  const stem = dot >= 0 ? lower.slice(0, dot) : lower;\n  return { dir, base, ext, stem, tokens: stem.split(/[^a-z0-9]+/).filter(Boolean) };\n}\nfunction isExplicitDecoration(parsed, size) {\n  if (!RASTER.includes(parsed.ext)) return false;\n  if (!(size > 0 && size < SMALL_BYTES)) return false;\n  const allowed = ['logo', 'signature', 'signatures', 'sig', 'company', 'supplier', 'vendor', 'email', 'header', 'footer', 'banner'];\n  const explicit = ['logo', 'signature', 'signatures', 'sig'];\n  return parsed.tokens.length > 0 && parsed.tokens.every((t) => allowed.includes(t)) && parsed.tokens.some((t) => explicit.includes(t));\n}\nfunction hasDecorationToken(parsed) {\n  return parsed.tokens.some((t) => ['logo', 'signature', 'signatures', 'sig'].includes(t));\n}\nfunction mimeFor(ext, fallback) {\n  return EXT_MIME[ext] || fallback || 'application/octet-stream';\n}\nconst items = $input.all();\nconst entries = [];\nfor (let inputIndex = 0; inputIndex < items.length; inputIndex++) {\n  const item = items[inputIndex];\n  const json = item.json || {};\n  const rawId = json.messageId || json.message_id || json.uid;\n  const identityAmbiguous = !rawId || String(rawId) === 'unknown';\n  const scope = identityAmbiguous ? `item:${inputIndex}` : `message:${rawId}`;\n  const binary = item.binary || {};\n  const binaryEntries = Object.entries(binary);\n  const list = binaryEntries.length > 0 ? binaryEntries : [['data', undefined]];\n  for (const entry of list) {\n    const bin = entry[1];\n    const filename = String((bin && bin.fileName) || json.filename || entry[0] || 'invoice');\n    const parsed = parseName(filename);\n    const size = Number((bin && bin.fileSize) || json.size || 0);\n    if (isExplicitDecoration(parsed, size)) continue;\n    const reasons = Array.isArray(json.reviewReasons) ? json.reviewReasons.slice() : [];\n    if (identityAmbiguous) reasons.push('ambiguous-message-identity');\n    if (!SUPPORTED.includes(parsed.ext)) reasons.push('unsupported-extension');\n    if (parsed.ext === '.zip') reasons.push('nested-archive');\n    if (VISUAL.includes(parsed.ext) && size > 0 && size < SMALL_BYTES) reasons.push('small-visual-file');\n    if (VISUAL.includes(parsed.ext) && size === 0) reasons.push('unknown-or-zero-size');\n    if (RASTER.includes(parsed.ext) && hasDecorationToken(parsed)) reasons.push('possible-decoration-name');\n    entries.push({ inputIndex, json, bin, filename, parsed, size, scope, rawId, reasons });\n  }\n}\nconst stemCounts = new Map();\nfor (const e of entries) {\n  if (!e.parsed.stem) continue;\n  const key = `${e.scope}\\u0000${e.parsed.dir}\\u0000${e.parsed.stem}`;\n  stemCounts.set(key, (stemCounts.get(key) || 0) + 1);\n}\nconst out = [];\nfor (const e of entries) {\n  const reasons = [...new Set(e.reasons)];\n  if (e.parsed.stem) {\n    const key = `${e.scope}\\u0000${e.parsed.dir}\\u0000${e.parsed.stem}`;\n    if ((stemCounts.get(key) || 0) > 1 && !reasons.includes('same-stem-ambiguous')) reasons.push('same-stem-ambiguous');\n  }\n  const fromText = e.json.from && e.json.from.text ? e.json.from.text : String(e.json.from || '');\n  const mime = mimeFor(e.parsed.ext, (e.bin && e.bin.mimeType) || e.json.mime);\n  out.push({\n    json: {\n      messageId: e.rawId ? String(e.rawId) : e.scope,\n      filename: e.filename,\n      from: fromText,\n      mime,\n      size: e.size,\n      extension: e.parsed.ext,\n      needsReview: reasons.length > 0,\n      reviewReasons: reasons,\n    },\n    binary: e.bin ? { data: Object.assign({}, e.bin, { mimeType: mime }) } : undefined,\n    pairedItem: { item: e.inputIndex },\n  });\n}\nreturn out;"
       },
       "id": "a1b2c3d4-0014-4000-8000-000000000014",
-      "name": "Pick One File Per Email",
+      "name": "Preserve Candidates And Flag Review",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [980, 300]
+      "position": [
+        980,
+        300
+      ]
     },
     {
       "parameters": {
@@ -119,7 +134,10 @@
       "name": "Send To Intake Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1240, 300],
+      "position": [
+        1240,
+        300
+      ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
@@ -159,7 +177,7 @@
         ],
         [
           {
-            "node": "Pick One File Per Email",
+            "node": "Preserve Candidates And Flag Review",
             "type": "main",
             "index": 0
           }
@@ -170,14 +188,14 @@
       "main": [
         [
           {
-            "node": "Pick One File Per Email",
+            "node": "Preserve Candidates And Flag Review",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Pick One File Per Email": {
+    "Preserve Candidates And Flag Review": {
       "main": [
         [
           {
