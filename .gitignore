@@ -36,3 +36,7 @@ Thumbs.db
 
 # Personal local study notes (keep local only, exclude from GitHub)
 docs/lab-notes.html
+
+# Generated synthetic e-invoice fixtures and test signing keys
+evals/einvoice/generated/
+evals/einvoice/.pki/

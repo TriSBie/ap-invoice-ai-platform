@@ -13,13 +13,17 @@ from finance_ai_lab.modules.finance_ap.schemas import (
     InvoiceValidateResponse,
 )
 
-ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
-    {
-        "application/pdf",
-        "image/png",
-        "image/jpeg",
-        "text/plain",
-    }
+XML_CONTENT_TYPES = frozenset({"application/xml", "text/xml"})
+ALLOWED_CONTENT_TYPES: frozenset[str] = (
+    frozenset(
+        {
+            "application/pdf",
+            "image/png",
+            "image/jpeg",
+            "text/plain",
+        }
+    )
+    | XML_CONTENT_TYPES
 )
 
 

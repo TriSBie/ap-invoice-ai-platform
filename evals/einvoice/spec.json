@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "issued_on": "2026-12-11",
+  "seller": {"name": "Công ty Thép Mẫu", "tax_code": "0000000001"},
+  "buyer": {"name": "Công ty Nhà thép Mẫu", "tax_code": "0000000002"},
+  "cases": [
+    {"id": "vnd-vat-10", "number": "00000101", "currency": "VND", "vat": "10%", "items": [["Thép tấm SS400", "2", "1350000"], ["Bu lông neo M24", "10", "65000"]]},
+    {"id": "vnd-vat-08", "number": "00000102", "currency": "VND", "vat": "8%", "items": [["Xà gồ C200", "4", "450000"], ["Tôn mạ kẽm", "6", "320000"]]},
+    {"id": "usd-fx", "number": "00000103", "currency": "USD", "exchange_rate": "25450", "vat": "8%", "items": [["Thép hình chữ H", "3", "195.75"], ["Bản mã thép", "4", "22.50"]]},
+    {"id": "multi-page", "number": "00000104", "currency": "VND", "vat": "10%", "items": [["Thép tấm SS400", "2", "1350000"], ["Xà gồ C200", "4", "450000"], ["Bu lông neo M24", "10", "65000"], ["Tôn mạ kẽm", "6", "320000"], ["Bản mã thép", "4", "280000"], ["Thép hộp vuông", "3", "335000"], ["Thanh giằng mái", "5", "120000"], ["Bích liên kết", "8", "73000"], ["Đai ốc mạ kẽm", "15", "8000"], ["Vòng đệm phẳng", "15", "5000"], ["Ke góc thép", "3", "95000"], ["Tấm đế cột", "4", "760000"]]},
+    {"id": "discount", "number": "00000105", "currency": "VND", "vat": "10%", "discount": "150000", "items": [["Tôn mạ kẽm", "6", "320000"], ["Bản mã thép", "4", "280000"]]},
+    {"id": "non-taxable", "number": "00000106", "currency": "VND", "vat": "KCT", "items": [["Mẫu thép phục vụ kiểm định", "2", "180000"]]}
+  ]
+}

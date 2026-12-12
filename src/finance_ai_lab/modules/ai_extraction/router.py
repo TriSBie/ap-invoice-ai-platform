@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFi
 from finance_ai_lab.core.config import Settings, get_settings
 from finance_ai_lab.core.db import require_database
 from finance_ai_lab.core.security import ActorContext, ActorRole, require_roles
+from finance_ai_lab.modules.ai_extraction.einvoice_xml import XmlEInvoiceExtractor
 from finance_ai_lab.modules.ai_extraction.providers import (
     GeminiVisionInvoiceExtractor,
     InvoiceExtractorProvider,
@@ -62,6 +63,11 @@ def get_extraction_service(
     )
     return AIExtractionService(
         provider=provider,
+        xml_provider=XmlEInvoiceExtractor(
+            company_tax_code=settings.company_tax_code,
+            trusted_ca_pem=settings.einvoice_trusted_ca_pem,
+            allow_sha1=settings.einvoice_allow_sha1,
+        ),
         repo=PostgresExtractionRepository(db),
         finance_ap_service=build_finance_ap_service(db),
         prompt_version=settings.ai_prompt_version,
@@ -112,7 +118,7 @@ def extract_invoice_document(
     file: Annotated[UploadFile, File(...)],
     auto_submit: Annotated[bool, Query()] = False,
 ) -> ExtractionDTO:
-    """Uploads an invoice file (PDF/PNG/JPEG/TXT), deduplicates by SHA-256, and extracts JSON.
+    """Uploads a PDF, PNG, JPEG, TXT or signed XML invoice and extracts its fields.
 
     On low confidence, invalid LLM JSON, or provider failure, records and returns MANUAL_ENTRY
     instead of guessing or failing with 500.

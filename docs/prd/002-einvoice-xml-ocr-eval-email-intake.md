@@ -1,7 +1,7 @@
 # PRD-002: Hóa đơn điện tử XML, đo độ chính xác OCR & tiếp nhận hóa đơn qua email
 
 - **Owner:** IT Enterprise Applications / Finance Ops
-- **Status:** Đang triển khai. T-201 và T-202 đã có code và kiểm tra riêng. Quality gates đầy đủ và các hạng mục XML, OCR và email còn mở.
+- **Status:** Đang triển khai. T-201–T-204 đã có code. Luồng XML đã kiểm thử với bộ chứng từ ký số giả lập. Đo OCR và nhận email còn mở.
 - **Liên quan:** `docs/prd/001-ap-invoice-automation.md` (M1–M5), JD Application Developer (Full-Stack) mục 3 "Automation & AI Solutions" (n8n, AI integration, OCR)
 - **Ước lượng:** 5–6 ngày công, chia 11 task (mục 7)
 
@@ -92,8 +92,8 @@ Ba hạng mục đi chung một pipeline và dùng chung một bộ dữ liệu:
   - XML hỏng → `MANUAL_ENTRY` kèm lỗi rõ ràng, không trả 500.
 - **X3. Định tuyến:** file XML luôn đi qua `XmlEInvoiceExtractor`, **không phụ thuộc `AI_PROVIDER`**. Các loại file khác giữ nguyên provider đang cấu hình.
 - **X4. Map sang `ExtractedInvoicePayload`** (bảng chi tiết ở mục 5.2). Mọi số tiền phải là `Decimal`.
-- **X5. Verify chữ ký người bán** bằng `signxml`:
-  - chỉ tin phần `signed_xml` do hàm verify trả về ("see what is signed") và bắt buộc phần đó bao trùm `DLHDon`;
+- **X5. Verify chữ ký người bán** bằng lxml và Cryptography trong bản triển khai T-204:
+  - chỉ map dữ liệu từ `DLHDon` đã xác minh, với một tham chiếu nội bộ từ chữ ký tại `DSCKS/NBan`;
   - tin cậy theo CA cấu hình (`EINVOICE_TRUSTED_CA_PEM`);
   - **MST trong chứng thư phải khớp `NBan/MST`**, để chặn trường hợp ai đó ký bằng một chứng thư hợp lệ của người khác;
   - SHA1 chỉ được chấp nhận khi bật `EINVOICE_ALLOW_SHA1=true`.
@@ -234,7 +234,7 @@ flowchart LR
 | Mục đích | Công cụ | License | Dùng ở |
 |---|---|---|---|
 | Parse XML | `lxml` | BSD | runtime |
-| Verify / ký XML-DSig | `signxml` (kéo theo `cryptography`) | Apache 2.0 | runtime + bộ sinh dữ liệu |
+| Verify / ký XML-DSig | `lxml` + `cryptography` cho profile RSA của lab | BSD / Apache 2.0 | runtime + bộ sinh dữ liệu |
 | Render PDF ra ảnh, lấy lớp text | `pypdfium2` | Apache 2.0 / BSD-3 | runtime |
 | OCR | Tesseract 5 + `tessdata vie` + `pytesseract` | Apache 2.0 | runtime (binary cài qua apt hoặc bản UB Mannheim trên Windows) |
 | VLM / LLM | Gemini API bản miễn phí | Điều khoản Google | nhánh A và B, chỉ dữ liệu giả lập |

@@ -45,7 +45,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,eval]"
 
       - name: Apply migrations to the dev database (tests recreate finance_ai_lab_test)
         run: python scripts/migrate.py

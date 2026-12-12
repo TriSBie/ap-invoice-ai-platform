@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # OpenAI-compatible AI Gateway (e.g. 9router http://127.0.0.1:20128/v1, LiteLLM, OpenRouter)
     ai_base_url: str | None = None
     ai_api_key: SecretStr | None = None
+    company_tax_code: str | None = None
+    einvoice_trusted_ca_pem: str | None = None
+    einvoice_allow_sha1: bool = False
 
     @model_validator(mode="after")
     def validate_security_and_provider(self) -> "Settings":
