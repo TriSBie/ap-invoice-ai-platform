@@ -382,3 +382,4 @@ Làm trên nhánh nháp: `git switch -c scratch/db-practice`. Các bài dùng Po
 | 2026-12-11 | `d2bdf18` | Migration `007`: định danh hóa đơn VN mẫu số + ký hiệu + số (H9) |
 | 2026-12-11 | `4d51a23` | H16: `scripts/migrate.py` commit sau khi đọc version, mỗi file một transaction thật; test `test_migrate_runner.py` |
 | 2026-12-11 | — | Tạo tài liệu học này (chưa commit) |
+| 2026-12-12 | `49dda0a` | Migration `011`: `ai_extractions.estimated_cost_usd` bỏ NOT NULL để lưu cost unknown cho model chưa có bảng giá (CHECK `>= 0` vẫn đúng với NULL, `SUM` bỏ qua NULL) |

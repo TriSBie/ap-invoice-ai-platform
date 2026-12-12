@@ -1,7 +1,7 @@
 # PRD-002: Hóa đơn điện tử XML, đo độ chính xác OCR & tiếp nhận hóa đơn qua email
 
 - **Owner:** IT Enterprise Applications / Finance Ops
-- **Status:** Đang triển khai. T-201–T-204 đã có code. Luồng XML đã kiểm thử với bộ chứng từ ký số giả lập. Đo OCR và nhận email còn mở.
+- **Status:** Đã triển khai T-201–T-207, T-209, T-210 (chi tiết và bằng chứng chạy thật: `docs/backlog-report.md` mục 10). Còn mở: T-208 (ảnh chụp điện thoại từ bản in giả lập — việc tay).
 - **Liên quan:** `docs/prd/001-ap-invoice-automation.md` (M1–M5), JD Application Developer (Full-Stack) mục 3 "Automation & AI Solutions" (n8n, AI integration, OCR)
 - **Ước lượng:** 5–6 ngày công, chia 11 task (mục 7)
 

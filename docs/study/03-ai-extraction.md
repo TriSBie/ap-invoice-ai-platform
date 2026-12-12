@@ -452,3 +452,7 @@ Lấy từ `git log -- src/finance_ai_lab/modules/ai_extraction evals migrations
 | 2026-12-11 | `d2bdf18` | Đọc thêm mẫu số / ký hiệu hóa đơn VN (H9): schema, prompt, `responseSchema`, khóa `MAU_SO`/`KY_HIEU`; golden 02 cập nhật |
 | 2026-12-11 | `69be840` | Effective confidence từ check xác định (H12), golden 07/08, `false_accept_count`, `prompt_version` → `ap-invoice-v2` |
 | 2026-12-11 | `17b190b` | Chỉ sửa docstring của bộ eval thành "8 cases" (ngoài các path ở trên, ghi lại để biết mục 9 đã hết lệch) |
+| 2026-12-12 | `f20f116` | PRD-002 T-201–T-204: `XmlEInvoiceExtractor` verify chữ ký số (lxml + cryptography, fail-closed theo MST người bán/mua, SHA1 opt-in) + bộ sinh dataset giả lập; 15 test einvoice hết skip (cần extra `[eval]`) |
+| 2026-12-12 | `49dda0a` | FinOps: model ngoài bảng giá trả cost unknown (`null`, migration `011`) thay vì $0; metrics đếm `unknown_cost_count` |
+| 2026-12-12 | `5c89830` | T-205: nhánh `ocr_gemini` — Tesseract `vie+eng` local (`OCR_DPI`, binary trong Docker/CI) rồi gửi text cho Gemini; OCR lỗi/rỗng rơi `MANUAL_ENTRY` |
+| 2026-12-12 | `d432e99` + `4123bcd` + `0e9b5ac` + `4b85923` | T-206/T-207: eval runner đa nhánh (xml/textlayer/ocr) có cache theo fingerprint prompt, trần calls, dừng khi 429; sửa prompt `vat_rate` dạng phân số (gốc rễ loạt reject lượt đầu); báo cáo `evals/reports/ocr-eval-20261212` — `false_accept=0` mọi nhánh |

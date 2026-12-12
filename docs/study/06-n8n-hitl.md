@@ -355,3 +355,5 @@ Lấy từ `git log -- workflows/n8n src/finance_ai_lab/static/hitl.html tests/u
 | 2026-12-11 | `f9cca8c` | Runbook giải thích effective confidence ở nhánh MANUAL_ENTRY |
 | 2026-12-11 | `a1b397b` | H14: Switch thêm rule thứ 3 cho hóa đơn đã chốt, nối thẳng Respond (4 output); test N1 kiểm option Webhook; runbook 4 nhánh và `linked_invoice_status` |
 | (nhánh riêng) | `82605ca` trên `feat/portal-bff` | App React `apps/hitl-react`, chưa merge vào `main` |
+| 2026-12-12 | `18afd27` merge + `8393280` | Merge `feat/portal-bff` vào `main`: React portal + NestJS BFF (phiên Redis) thay `/hitl` vanilla, redis thành service compose; sửa BFF forward `Idempotency-Key` (thiếu là 422 khi tạo invoice qua portal) |
+| 2026-12-12 | `d508c3e` | Workflow email intake: IMAP (UNSEEN) → tách đính kèm/lọc logo → ZIP qua Compression → gom theo messageId ưu tiên XML → webhook intake; GreenMail lab profile `mail` |

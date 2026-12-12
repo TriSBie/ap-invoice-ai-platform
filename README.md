@@ -22,7 +22,7 @@ Nền tảng tự động hóa **Tiếp nhận, Trích xuất AI/OCR, Đối chi
 | **M1 — Core & Validation** | Toán học tài chính `Decimal` đa tiền tệ, chuẩn hóa MST VN (`10` / `10-3`), Auth/RBAC fail-closed, cổng CI local | `core/`, `modules/finance_ap/`, `scripts/check.ps1` |
 | **M2 — Ledger & 3-Way Match** | Lưu trữ PostgreSQL, đối chiếu PO–GRN–Invoice lũy kế trong 1 transaction có khóa PO, Idempotency Key, Optimistic Lock `409`, SoD hai tầng, chống trùng theo MST + mẫu số + ký hiệu + số hóa đơn (gắn cờ nghi trùng khi thiếu ký hiệu), bảng `erp_outbox` | `migrations/001..002`, `007`, `finance_ap/repository.py` |
 | **M3 — AI Extraction & Eval** | Upload PDF/PNG/JPEG/TXT kiểm tra magic bytes, chống trùng SHA-256, provider `local`, `gemini` & OpenAI-compatible, FinOps metrics, confidence từ check xác định, bộ 8 golden invoices (đo `false_accept_count`) | `modules/ai_extraction/`, `migrations/003..004`, `evals/` |
-| **M4 — n8n & HITL Portal** | Workflow n8n (Intake -> FastAPI -> Switch 3 nhánh -> Alert + Error Handler) và giao diện duyệt Human-in-the-Loop cho Maker/Checker | `workflows/n8n/`, portal `apps/hitl-react` + `apps/portal-bff` (trang `/hitl` cũ đã gỡ, ADR-003) |
+| **M4 — n8n & HITL Portal** | Workflow n8n (Intake -> FastAPI -> Switch 4 nhánh -> Alert + Error Handler) và giao diện duyệt Human-in-the-Loop cho Maker/Checker | `workflows/n8n/`, portal `apps/hitl-react` + `apps/portal-bff` (trang `/hitl` cũ đã gỡ, ADR-003) |
 | **M5 — ERP Worker & Docker** | Worker chạy Outbox Pattern đồng bộ ERP (`--once` / `--interval`), lease + fencing, retry tối đa `ERP_OUTBOX_MAX_ATTEMPTS` & reconciliation; đóng gói Docker multi-stage non-root & Compose `--profile full` | `modules/erp_integration/`, `Dockerfile`, `docker-compose.yml` |
 
 ---
@@ -70,18 +70,20 @@ docker compose up -d postgres
 | Client | Header gửi lên | Danh tính được gán |
 | :--- | :--- | :--- |
 | **n8n Automation** | `X-API-Key: <N8N_API_KEY>` | Cố định `svc-n8n` / `N8N_BOT` (bỏ qua mọi header role gửi kèm, không có quyền `APPROVE`) |
-| **Portal / HITL UI** | `X-API-Key: <PORTAL_API_KEY>` + `X-Actor-Id` + `X-Actor-Role` | `MAKER` / `CHECKER` / `ADMIN` (không được tự mạo danh `N8N_BOT`) |
+| **Portal qua BFF** | Trình duyệt chỉ gửi cookie phiên (`httpOnly`) + header `X-Portal-CSRF: 1` cho request đổi dữ liệu | BFF lấy actor/role từ phiên Redis và tự gắn `<PORTAL_API_KEY>` + `X-Actor-*` khi gọi FastAPI, nên SoD có hiệu lực thật (ADR-003, đã merge) |
+| **Gọi API trực tiếp (dev/test)** | `X-API-Key: <PORTAL_API_KEY>` + `X-Actor-Id` + `X-Actor-Role` | `MAKER` / `CHECKER` / `ADMIN` (không được tự mạo danh `N8N_BOT`) |
 
-> Giới hạn hiện tại: danh tính Portal do trình duyệt tự khai qua header, nên SoD chỉ có hiệu lực khi tin người giữ portal key. Hướng thay thế là React + NestJS BFF + Redis (ADR-003 trên `feat/portal-bff`), đang chờ tích hợp.
+> Giới hạn còn lại của portal: danh tính lab lấy từ file user của BFF (`config/dev-users.json`, production thay bằng OIDC), chưa có rate-limit đăng nhập; FastAPI vẫn publish cổng 8000 cho n8n (ADR-003 mục 3).
 
 ---
 
 ## 4. Tích hợp n8n (`workflows/n8n/`)
 
-Hai workflow đã xuất sẵn dạng JSON sạch secret để import vào instance `n8n` local (`http://localhost:5678`):
+Ba workflow đã xuất sẵn dạng JSON sạch secret để import vào instance `n8n` local (`http://localhost:5678`):
 
-- `workflows/n8n/ap-invoice-intake.workflow.json`: `Webhook Intake` -> `FastAPI AI Extract & Auto-Submit` (`POST /api/v1/ai-extraction/invoices?auto_submit=true`, retry 3 lần) -> `Switch` 3 nhánh (`AUTO_VALIDATED`, `NEEDS_FINANCE_REVIEW`, `MANUAL_ENTRY`) -> `Notify Ops / Finance` -> `Respond to Webhook`.
+- `workflows/n8n/ap-invoice-intake.workflow.json`: `Webhook Intake` -> `FastAPI AI Extract & Auto-Submit` (`POST /api/v1/ai-extraction/invoices?auto_submit=true`, retry 3 lần) -> `Switch` 4 nhánh (`AUTO_VALIDATED`, `NEEDS_FINANCE_REVIEW`, hóa đơn đã chốt để dedup không báo động, `MANUAL_ENTRY`) -> `Notify Ops / Finance` -> `Respond to Webhook`.
 - `workflows/n8n/ap-invoice-error-handler.workflow.json`: `Error Trigger` -> `Format Incident` -> `Send Incident Alert`.
+- `workflows/n8n/ap-invoice-email-intake.workflow.json`: `Email Trigger (IMAP)` -> tách/lọc đính kèm -> giải nén ZIP -> gom theo email ưu tiên XML -> POST webhook intake ở trên (IMAP secret chỉ nằm trong n8n Credentials; lab dùng GreenMail ở compose profile `mail`).
 
 Hướng dẫn chi tiết cấu hình `.env` cho `n8n-lab` và kịch bản test bằng `curl.exe` (happy path, chống trùng SHA-256, `MANUAL_ENTRY` fallback) nằm tại `workflows/n8n/README.md`.
 
@@ -111,7 +113,7 @@ curl.exe -sS -X POST `
 
 ### Chạy trọn bộ stack bằng Docker Compose (`--profile full`)
 
-File `Dockerfile` dùng multi-stage `python:3.11-slim`, chạy dưới user non-root `appuser`, có `HEALTHCHECK` tới `/health`. Service `postgres` mặc định vẫn giữ nguyên để không ảnh hưởng luồng dev local; khi muốn chạy đồng thời `postgres` + `api` + `erp-worker`:
+File `Dockerfile` dùng multi-stage `python:3.11-slim`, chạy dưới user non-root `appuser`, có `HEALTHCHECK` tới `/health`. Service `postgres` mặc định vẫn giữ nguyên để không ảnh hưởng luồng dev local; khi muốn chạy đồng thời `postgres` + `redis` + `migrate` + `api` + `erp-worker` + `portal` (React + BFF tại `http://127.0.0.1:3000`; thêm `SESSION_SECRET` vào `.env`):
 
 ```powershell
 # Đảm bảo đã có file .env hợp lệ và đã chạy migrate

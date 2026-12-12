@@ -27,7 +27,7 @@ Phòng Mua hàng và Kế toán công nợ phải trả (**Accounts Payable — 
   - *Bổ sung 2026-12-11:* cổng tự động dùng effective confidence từ check xác định (không tin riêng điểm LLM tự báo); eval 8 mẫu, `false_accept_count = 0`; trích xuất thêm mẫu số / ký hiệu.
 - **Milestone 4 (Day 4–5):** Workflow `n8n` (Webhook → FastAPI → nhánh duyệt → Telegram/Discord → Error Workflow) + UI duyệt Human-in-the-Loop.
 - **Milestone 5:** ERP Outbox worker (lease, fencing, backoff, tối đa `ERP_OUTBOX_MAX_ATTEMPTS`), API đối soát `in_sync` + orphan, Docker Compose.
-- **Kế tiếp:** tích hợp React + NestJS BFF + Redis theo ADR-003 trên `feat/portal-bff` để lấy danh tính Portal từ phiên xác thực. Luồng XML, OCR và email theo PRD-002. Tích hợp Odoo đang hoãn.
+- **Kế tiếp:** Portal React + NestJS BFF + Redis theo ADR-003 đã tích hợp vào `main` (merge `18afd27`; danh tính Portal lấy từ phiên, `/hitl` cũ đã gỡ). Luồng XML/OCR/email theo PRD-002 đã triển khai, chỉ còn T-208 (ảnh chụp điện thoại). Tích hợp Odoo đang hoãn.
 
 ## 4. Non-Functional Requirements (NFRs & Audit)
 - **Zero Floating-Point Drift:** 100% tính toán tiền tệ dùng `Decimal` (`ROUND_HALF_UP`) và `NUMERIC(18,2)` trong DB.
