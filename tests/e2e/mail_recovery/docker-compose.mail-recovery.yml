@@ -1,0 +1,131 @@
+# Disposable, isolated mail-recovery E2E stack (GreenMail -> n8n -> FastAPI -> Postgres).
+# NOT the dev stack: no fixed container names, no fixed host ports, no dev .env,
+# no shared volumes/network. The harness (run_mail_recovery.py) generates a unique
+# Compose project, ephemeral secrets, a *_test database name and pinned image
+# references per run, and passes them through a temporary --env-file that is
+# deleted after the run. Every ${VAR:?} below is required on purpose (fail closed).
+services:
+  # Docker does not publish ports on an internal-only bridge. Keep all
+  # application containers there; forward only the harness's inbound probes.
+  probe:
+    image: ${IMAGE_API:?set IMAGE_API}
+    pull_policy: never
+    volumes:
+      - ./probe_forward.py:/tmp/probe_forward.py:ro
+    command: ["python", "/tmp/probe_forward.py"]
+    networks: [mailrec, probes]
+    ports:
+      - "127.0.0.1::3025"
+      - "127.0.0.1::3143"
+      - "127.0.0.1::8080"
+      - "127.0.0.1::5678"
+      - "127.0.0.1::8000"
+  postgres:
+    image: ${IMAGE_POSTGRES:?set IMAGE_POSTGRES}
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME}
+      POSTGRES_USER: ${PG_USER:?set PG_USER}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - mailrec
+
+  greenmail:
+    image: ${IMAGE_GREENMAIL:?set IMAGE_GREENMAIL}
+    environment:
+      GREENMAIL_OPTS: "-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0"
+    # Loopback-only, ephemeral host ports (assigned by Docker per run).
+    ports:
+      - "127.0.0.1::3025"
+      - "127.0.0.1::3143"
+      - "127.0.0.1::8080"
+    networks:
+      - mailrec
+
+  n8n:
+    image: ${IMAGE_N8N:?set IMAGE_N8N}
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY}
+      # Filesystem binary mode is mandatory in n8n 3.x (memory mode removed);
+      # the run-owned volume below is what lets retained attachment bytes
+      # survive an n8n container restart for a proper execution retry.
+      N8N_DEFAULT_BINARY_DATA_MODE: filesystem
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      FINANCE_N8N_API_KEY: ${N8N_API_KEY:?set N8N_API_KEY}
+      # Explicitly disabled paid/external integrations for this harness.
+      OPS_ALERT_WEBHOOK_URL: ""
+      PORTAL_BASE_URL: http://127.0.0.1:9
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_AI_ASSISTANT_ENABLED: "false"
+      EXECUTIONS_DATA_SAVE_ON_ERROR: "true"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: "true"
+      EXECUTIONS_DATA_PRUNE: "false"
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+    ports:
+      - "127.0.0.1::5678"
+    networks:
+      - mailrec
+
+  api:
+    image: ${IMAGE_API:?set IMAGE_API}
+    pull_policy: never
+    environment:
+      APP_ENV: test
+      N8N_API_KEY: ${N8N_API_KEY:?set N8N_API_KEY}
+      PORTAL_API_KEY: ${PORTAL_API_KEY:?set PORTAL_API_KEY}
+      DATABASE_URL: postgresql://${PG_USER:?set PG_USER}:${PG_PASSWORD:?set PG_PASSWORD}@postgres:5432/${DB_NAME:?set DB_NAME}
+      # Local deterministic extractor only: no paid AI provider is configured.
+      AI_PROVIDER: local
+      AI_MODEL_NAME: local-rule-v1
+      COMPANY_TAX_CODE: "0000000002"
+      EINVOICE_TRUSTED_CA_PEM: /run/mailrec/trusted-ca.pem
+      EINVOICE_ALLOW_SHA1: "false"
+      DEFAULT_CURRENCY: VND
+    volumes:
+      - ${MAILREC_CA_PATH:?set MAILREC_CA_PATH}:/run/mailrec/trusted-ca.pem:ro
+    ports:
+      - "127.0.0.1::8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - mailrec
+
+  migrate:
+    image: ${IMAGE_API:?set IMAGE_API}
+    pull_policy: never
+    profiles: ["setup"]
+    command: ["python", "scripts/migrate.py"]
+    environment:
+      DATABASE_URL: postgresql://${PG_USER:?set PG_USER}:${PG_PASSWORD:?set PG_PASSWORD}@postgres:5432/${DB_NAME:?set DB_NAME}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - mailrec
+
+networks:
+  probes: {}
+  mailrec:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_net
+    driver: bridge
+    # Private: no internet egress for the disposable stack.
+    internal: true
+
+volumes:
+  pg_data:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_pg_data
+  n8n_data:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_n8n_data
