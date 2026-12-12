@@ -138,6 +138,26 @@ def test_xml_branch_scoring_and_false_accept(tmp_path: Path) -> None:
     assert report.summary["xml"]["xml"]["false_accept_count"] == 2
 
 
+def test_correct_extraction_of_policy_manual_case_is_not_false_accept(
+    tmp_path: Path,
+) -> None:
+    manifest_path = _write_manifest(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["cases"][0]["expected_xml_status"] = "MANUAL_ENTRY"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    stub = _StubService(payload=EXPECTED)
+
+    report = run_einvoice_eval(
+        manifest_path=manifest_path,
+        branch_services={"xml": _as_service(stub)},
+    )
+
+    case = next(r for r in report.results if r.case_id == "c1")
+    assert case.actual_status == "EXTRACTED"
+    assert case.critical_all_correct is True
+    assert case.false_accept is False
+
+
 def test_cache_hits_avoid_repeat_calls(tmp_path: Path) -> None:
     manifest_path = _write_manifest(tmp_path)
     cache_dir = tmp_path / "cache"

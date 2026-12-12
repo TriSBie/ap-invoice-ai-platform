@@ -568,7 +568,15 @@ def run_einvoice_eval(
         critical_correct = bool(field_results) and all(field_results.values())
         if not expected:
             critical_correct = actual_status == expected_status
-        false_accept = accepted and not (expected_status == "EXTRACTED" and critical_correct)
+        # False accept means the gate let a WRONG extraction through. When the
+        # manifest carries expected fields, wrongness is field-level: a case
+        # expected MANUAL_ENTRY by branch policy (e.g. the XML TChat=3 discount
+        # rule R2) whose fields all extract correctly is not a false accept.
+        # Without expected fields, accepting a should-be-manual case is one.
+        if expected:
+            false_accept = accepted and not critical_correct
+        else:
+            false_accept = accepted and expected_status == "MANUAL_ENTRY"
         false_reject = expected_status == "EXTRACTED" and not accepted
         cost_raw = cached.get("estimated_cost_usd")
         results.append(
