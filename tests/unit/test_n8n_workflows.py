@@ -6,6 +6,7 @@ from typing import Any
 WORKFLOWS_DIR = Path(__file__).resolve().parents[2] / "workflows" / "n8n"
 INTAKE_WORKFLOW_PATH = WORKFLOWS_DIR / "ap-invoice-intake.workflow.json"
 ERROR_WORKFLOW_PATH = WORKFLOWS_DIR / "ap-invoice-error-handler.workflow.json"
+EMAIL_WORKFLOW_PATH = WORKFLOWS_DIR / "ap-invoice-email-intake.workflow.json"
 
 SECRET_PATTERNS = (
     re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
@@ -197,6 +198,7 @@ def test_error_handler_workflow_structure_and_incident_alert() -> None:
 def test_workflows_contain_no_hardcoded_secrets() -> None:
     _assert_no_hardcoded_secrets(INTAKE_WORKFLOW_PATH)
     _assert_no_hardcoded_secrets(ERROR_WORKFLOW_PATH)
+    _assert_no_hardcoded_secrets(EMAIL_WORKFLOW_PATH)
 
 
 def test_reupload_of_already_processed_invoice_skips_alerts() -> None:
@@ -224,3 +226,42 @@ def test_reupload_of_already_processed_invoice_skips_alerts() -> None:
     # The fallback (last output) still alerts for genuine MANUAL_ENTRY results.
     fallback_targets = [target["node"] for target in outputs[len(rules)]]
     assert fallback_targets == ["Notify Ops / Finance (Manual Entry)"]
+
+
+def test_email_intake_workflow_structure_and_nodes() -> None:
+    workflow = _load_workflow(EMAIL_WORKFLOW_PATH)
+    error_workflow = _load_workflow(ERROR_WORKFLOW_PATH)
+
+    assert workflow["name"] == "PEB AP Invoice Email Intake"
+    _assert_valid_graph(workflow)
+    assert workflow["settings"]["errorWorkflow"] == error_workflow["name"]
+
+    email_triggers = _nodes_by_type(workflow, "n8n-nodes-base.emailReadImap")
+    assert len(email_triggers) == 1
+    params = email_triggers[0]["parameters"]
+    assert params["mailbox"] == "INBOX"
+    assert params["postProcessAction"] == "read"
+    assert params["format"] == "resolved"
+    assert "UNSEEN" in str(params["options"]["customEmailConfig"])
+    # IMAP secrets live only in n8n Credentials: the GitOps file carries a
+    # placeholder reference, never a host password.
+    credential = email_triggers[0]["credentials"]["imap"]
+    assert credential["id"] == "REPLACE_WITH_GREENMAIL_CREDENTIAL_ID"
+    assert "greenmail" in credential["name"].lower()
+
+    code_nodes = _nodes_by_type(workflow, "n8n-nodes-base.code")
+    joined_code = "\n".join(str(n["parameters"].get("jsCode", "")) for n in code_nodes)
+    assert ".zip" in joined_code
+    assert "10 * 1024" in joined_code  # signature-logo size filter
+    assert "messageId" in joined_code  # per-message grouping
+    assert ".xml" in joined_code  # XML-priority selection
+    assert "$input.all()" in joined_code  # Code-node API (not legacy _input)
+
+    unzip_nodes = _nodes_by_type(workflow, "n8n-nodes-base.compression")
+    assert len(unzip_nodes) == 1
+    assert unzip_nodes[0]["parameters"]["operation"] == "decompress"
+
+    http_nodes = _nodes_by_type(workflow, "n8n-nodes-base.httpRequest")
+    assert len(http_nodes) == 1
+    assert http_nodes[0]["parameters"]["url"].endswith("/webhook/ap-invoice-intake")
+    assert http_nodes[0]["parameters"]["contentType"] == "multipart-form-data"

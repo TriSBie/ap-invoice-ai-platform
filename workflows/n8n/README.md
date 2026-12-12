@@ -60,6 +60,19 @@ docker compose up -d --force-recreate
 
 ---
 
+### Workflow email intake (`ap-invoice-email-intake.workflow.json`, PRD-002 T-210)
+
+Luồng: `Email Trigger (IMAP)` (chỉ thư UNSEEN, đánh dấu đã đọc) -> `Split Attachments` (giữ `.xml/.pdf/.png/.jpg/.jpeg/.zip`, bỏ logo chữ ký < 10 KB) -> `Is ZIP Archive?` -> `Unzip Archive` (Compression decompress) -> `Pick One File Per Email` (gom theo `messageId`, ưu tiên XML) -> `Send To Intake Webhook` (`POST http://localhost:5678/webhook/ap-invoice-intake`,multipart). File JSON GitOps mang credential placeholder `REPLACE_WITH_GREENMAIL_CREDENTIAL_ID` — thông tin IMAP chỉ nằm trong n8n Credentials (E2), không nằm trong file.
+
+Thiết lập lab với GreenMail:
+
+```powershell
+docker compose --profile mail up -d greenmail   # SMTP 3025 / IMAP 3143 (chỉ dữ liệu giả lập)
+python scripts/send_test_emails.py              # 5 kịch bản: XML+PDF, PDF, ZIP, PDF+logo, resend
+```
+
+Trong n8n UI: tạo credential IMAP tên `GreenMail IMAP (lab)` (host `host.docker.internal` khi n8n chạy Docker cùng máy, port `3143`, user `ap-lab@example.com`, TLS tắt), chọn credential đó cho node Email Trigger sau khi import file, gắn Error Workflow `PEB AP Invoice Error Handler`, Save rồi Active. Lưu ý: không dùng địa chỉ người gửi để xác thực — xác thực nguồn gốc là chữ ký XML (PRD-002 E4); chỉ nối GreenMail này, tuyệt đối không nối hộp thư thật khi đang dùng Gemini/free-tier key.
+
 ## 3. Kiểm thử End-to-End (Windows PowerShell)
 
 Chạy từ thư mục gốc `finance-ai-lab`:

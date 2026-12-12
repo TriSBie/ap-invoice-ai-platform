@@ -1,0 +1,200 @@
+{
+  "name": "PEB AP Invoice Email Intake",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "downloadAttachments": true,
+        "format": "resolved",
+        "options": {
+          "customEmailConfig": "[\"UNSEEN\"]"
+        }
+      },
+      "id": "a1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Email Trigger (IMAP)",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.2,
+      "position": [0, 300],
+      "credentials": {
+        "imap": {
+          "id": "REPLACE_WITH_GREENMAIL_CREDENTIAL_ID",
+          "name": "GreenMail IMAP (lab)"
+        }
+      },
+      "pollTimes": {
+        "item": [
+          {
+            "mode": "everyMinute"
+          }
+        ]
+      },
+      "webhookId": "7f3a2b1c-0010-4000-8000-000000000010"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const SUPPORTED = ['.xml', '.pdf', '.png', '.jpg', '.jpeg', '.zip'];\nconst MIN_BYTES = 10 * 1024;\nconst out = [];\nfor (const item of $input.all()) {\n  const meta = item.json || {};\n  const messageId = String(meta.messageId || meta.message_id || meta.uid || meta.subject || 'unknown');\n  const fromText = meta.from && meta.from.text ? meta.from.text : String(meta.from || '');\n  const binary = item.binary || {};\n  for (const entry of Object.entries(binary)) {\n    const bin = entry[1];\n    const filename = String(bin.fileName || entry[0]);\n    const lower = filename.toLowerCase();\n    const dot = lower.lastIndexOf('.');\n    const ext = dot >= 0 ? lower.slice(dot) : '';\n    const size = Number(bin.fileSize || 0);\n    if (!SUPPORTED.includes(ext)) continue;\n    if (ext !== '.zip' && size > 0 && size < MIN_BYTES) continue;\n    out.push({\n      json: { messageId: messageId, from: fromText, filename: filename, mime: String(bin.mimeType || ''), size: size },\n      binary: { data: bin },\n      pairedItem: { item: out.length },\n    });\n  }\n}\nreturn out;"
+      },
+      "id": "a1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Split Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1c2d3e4-0012-4000-8000-000000000012",
+              "leftValue": "={{ $json.filename.toLowerCase().endsWith('.zip') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Is ZIP Archive?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "operation": "decompress",
+        "binaryPropertyName": "data",
+        "outputPrefix": "extracted_"
+      },
+      "id": "a1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Unzip Archive",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1,
+      "position": [740, 220]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const byMessage = new Map();\nfor (const item of $input.all()) {\n  const key = String((item.json && item.json.messageId) || 'unknown');\n  if (!byMessage.has(key)) byMessage.set(key, []);\n  byMessage.get(key).push(item);\n}\nfunction rank(item) {\n  const name = String((item.json && item.json.filename) || '').toLowerCase();\n  if (name.endsWith('.xml')) return 0;\n  if (name.endsWith('.zip')) return 1;\n  return 2;\n}\nconst out = [];\nfor (const entry of byMessage.entries()) {\n  const messageId = entry[0];\n  const items = entry[1].slice().sort((a, b) => rank(a) - rank(b));\n  const chosen = items[0];\n  const bin = chosen.binary ? (chosen.binary.data || Object.values(chosen.binary)[0]) : undefined;\n  const filename = String((chosen.json && chosen.json.filename) || (bin && bin.fileName) || 'invoice');\n  out.push({\n    json: { messageId: messageId, filename: filename, from: String((chosen.json && chosen.json.from) || '') },\n    binary: bin ? { data: bin } : undefined,\n    pairedItem: { item: 0 },\n  });\n}\nreturn out;"
+      },
+      "id": "a1b2c3d4-0014-4000-8000-000000000014",
+      "name": "Pick One File Per Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/webhook/ap-invoice-intake",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0015-4000-8000-000000000015",
+      "name": "Send To Intake Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1240, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Email Trigger (IMAP)": {
+      "main": [
+        [
+          {
+            "node": "Split Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Attachments": {
+      "main": [
+        [
+          {
+            "node": "Is ZIP Archive?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is ZIP Archive?": {
+      "main": [
+        [
+          {
+            "node": "Unzip Archive",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pick One File Per Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unzip Archive": {
+      "main": [
+        [
+          {
+            "node": "Pick One File Per Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick One File Per Email": {
+      "main": [
+        [
+          {
+            "node": "Send To Intake Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "PEB AP Invoice Error Handler"
+  },
+  "tags": [],
+  "versionId": "c1d2e3f4-0010-4000-8000-000000000010"
+}
