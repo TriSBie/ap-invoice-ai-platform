@@ -1121,8 +1121,6 @@ SELECT 'ext', id, file_sha256, filename, status,
                 )
             _cookie_names = [(c.name, c.domain, c.path) for c in client.jar]
             log(f"n8n login OK; session cookies present: {_cookie_names}")
-            _me_status, _me_body = client.request("GET", "/rest/me", timeout=15)
-            log(f"n8n GET /rest/me after login: HTTP {_me_status} {str(_me_body)[:200]}")
             _wf_status, _wf_body = client.request("GET", "/rest/workflows?limit=1", timeout=15)
             log(f"n8n GET /rest/workflows after login: HTTP {_wf_status}")
             cred_name = f"GreenMail IMAP (mail-recovery {self.run_id})"
