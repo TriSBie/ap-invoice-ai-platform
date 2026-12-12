@@ -1,0 +1,10 @@
+namespace: finance-ai-lab
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - redis.yaml
+  - migrate-job.yaml
+  - api.yaml
+  - erp-worker.yaml
+  - portal.yaml

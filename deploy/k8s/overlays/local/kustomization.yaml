@@ -1,0 +1,7 @@
+resources:
+  - ../../base
+images:
+  - name: finance-ai-lab
+    newTag: local
+  - name: finance-ai-lab-portal
+    newTag: local

@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: finance-ai-lab-config
+  labels:
+    app.kubernetes.io/part-of: finance-ai-lab
+data:
+  APP_ENV: "local"
+  # Local deterministic extractor only in the lab cluster: no paid provider,
+  # no gateway key, no host.docker.internal route inside the cluster.
+  AI_PROVIDER: "local"
+  AI_MODEL_NAME: "local-rule-v1"
+  DEFAULT_CURRENCY: "VND"
+  # Buyer tax code of the synthetic dataset (enables the XML branch).
+  COMPANY_TAX_CODE: "0000000002"
+  PORTAL_USERS_FILE: "config/dev-users.json"
+  UPSTREAM_API_URL: "http://finance-ai-lab-api:8000"
+  REDIS_URL: "redis://finance-ai-lab-redis:6379/0"
+  # Lab cluster is reached via kubectl port-forward over HTTP loopback.
+  # Production must terminate TLS and let NODE_ENV=production force Secure.
+  NODE_ENV: "development"
+  COOKIE_SECURE: "false"
