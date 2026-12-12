@@ -1,7 +1,7 @@
 # ADR-003: Portal BFF (NestJS + Redis) giữa React và FastAPI
 
 - **Date:** 2026-12-11
-- **Status:** Implemented trên nhánh `feat/portal-bff`. Cạnh tranh với ADR-002 (Proposed), cần chốt một trước khi merge (xem mục 4)
+- **Status:** Accepted — merged into `main` 2026-12-12 (merge commit `18afd27`), thay thế ADR-002
 
 ## 1. Context
 

@@ -4,7 +4,7 @@
 - **Status:** Superseded (2026-12-12) bởi ADR-003 trên nhánh `feat/portal-bff`.
 - **Owner đề xuất:** backend làm phần API + `/hitl`; phiên React làm phần `apps/hitl-react` cùng đợt
 
-Hướng tích hợp đã chọn là React + NestJS BFF + Redis. BFF lấy actor từ phiên và giữ `PORTAL_API_KEY` ở phía server, nên có thể giữ hợp đồng FastAPI và tích hợp n8n hiện tại. Cho tới khi nhánh Portal được tích hợp, `main` vẫn phục vụ bản `/hitl` của lab.
+Hướng tích hợp đã chọn là React + NestJS BFF + Redis. BFF lấy actor từ phiên và giữ `PORTAL_API_KEY` ở phía server, nên có thể giữ hợp đồng FastAPI và tích hợp n8n hiện tại. Nhánh Portal đã tích hợp vào `main` ngày 2026-12-12 (merge `18afd27`); bản `/hitl` vanilla đã gỡ, portal duy nhất là React + BFF tại cổng 3000.
 
 ## 1. Context
 
