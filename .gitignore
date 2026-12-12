@@ -40,3 +40,6 @@ docs/lab-notes.html
 # Generated synthetic e-invoice fixtures and test signing keys
 evals/einvoice/generated/
 evals/einvoice/.pki/
+
+# OCR eval raw-response cache (reports themselves are tracked)
+evals/reports/cache/

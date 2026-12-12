@@ -1,12 +1,24 @@
+import difflib
 import json
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pypdfium2  # type: ignore[import-untyped]
+
 from finance_ai_lab.core.security import ActorContext, ActorRole
-from finance_ai_lab.modules.ai_extraction.providers import InvoiceExtractorProvider
+from finance_ai_lab.modules.ai_extraction.providers import (
+    InvoiceExtractorProvider,
+    ocr_invoice_text,
+)
 from finance_ai_lab.modules.ai_extraction.service import AIExtractionService
+
+try:
+    from rapidfuzz import fuzz as _rf_fuzz
+except ImportError:  # pragma: no cover - exercised only without the eval extra
+    _rf_fuzz = None  # type: ignore[assignment]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,3 +153,434 @@ def run_golden_evals(
         min_confidence=min_confidence,
         false_accept_count=sum(1 for r in results if r.false_accept),
     )
+
+
+# --- PRD-002 einvoice eval (T-206): per-field scoring across branches ---------
+
+CRITICAL_FIELDS = (
+    "invoice_no",
+    "vendor_tax_code",
+    "invoice_template_code",
+    "invoice_series",
+    "currency",
+    "exchange_rate",
+    "discount_amount",
+    "vat_rate",
+    "declared_subtotal",
+    "declared_vat",
+    "declared_total",
+)
+_NUMERIC_FIELDS = frozenset(
+    {
+        "exchange_rate",
+        "discount_amount",
+        "vat_rate",
+        "declared_subtotal",
+        "declared_vat",
+        "declared_total",
+    }
+)
+_SKIPPED_BUDGET = "SKIPPED_BUDGET"
+_SKIPPED_RATE_LIMITED = "SKIPPED_RATE_LIMITED"
+
+
+@dataclass(frozen=True, slots=True)
+class BranchEvalCaseResult:
+    case_id: str
+    branch: str
+    level: str
+    filename: str
+    expected_status: str
+    actual_status: str
+    field_results: dict[str, bool]
+    critical_all_correct: bool
+    lines_expected: int
+    lines_matched: int
+    description_similarity: Decimal
+    false_accept: bool
+    false_reject: bool
+    from_cache: bool
+    skipped_budget: bool
+    latency_ms: int
+    input_tokens: int
+    output_tokens: int
+    estimated_cost_usd: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class EinvoiceEvalReport:
+    results: list[BranchEvalCaseResult]
+    summary: dict[str, Any]
+
+
+def _field_correct(field: str, expected: Any, actual: Any) -> bool:
+    if actual is None:
+        return False
+    if field in _NUMERIC_FIELDS:
+        try:
+            return Decimal(str(actual)) == Decimal(str(expected))
+        except Exception:
+            return False
+    return str(actual).strip() == str(expected).strip()
+
+
+def _description_similarity(expected: str, actual: str) -> Decimal:
+    if _rf_fuzz is not None:
+        ratio = _rf_fuzz.ratio(expected, actual) / 100
+    else:
+        ratio = difflib.SequenceMatcher(None, expected, actual).ratio()
+    return Decimal(str(round(ratio, 4)))
+
+
+def _score_payload(
+    expected: dict[str, Any], payload: dict[str, Any] | None
+) -> tuple[dict[str, bool], int, int, Decimal]:
+    actual_payload = payload or {}
+    field_results: dict[str, bool] = {}
+    for field in CRITICAL_FIELDS:
+        if field in expected:
+            field_results[field] = _field_correct(field, expected[field], actual_payload.get(field))
+    expected_lines: list[dict[str, Any]] = list(expected.get("line_items") or [])
+    actual_lines: list[dict[str, Any]] = list(actual_payload.get("line_items") or [])
+    matched = 0
+    similarities: list[Decimal] = []
+    for idx, exp_line in enumerate(expected_lines):
+        if idx >= len(actual_lines):
+            break
+        act_line = actual_lines[idx]
+        qty_ok = _field_correct("quantity", exp_line.get("quantity"), act_line.get("quantity"))
+        price_ok = _field_correct(
+            "unit_price", exp_line.get("unit_price"), act_line.get("unit_price")
+        )
+        if qty_ok and price_ok:
+            matched += 1
+        similarities.append(
+            _description_similarity(
+                str(exp_line.get("description", "")), str(act_line.get("description", ""))
+            )
+        )
+    avg_similarity = (
+        sum(similarities, Decimal("0")) / Decimal(len(similarities))
+        if similarities
+        else Decimal("0")
+    )
+    return field_results, len(expected_lines), matched, avg_similarity
+
+
+def _provider_model_and_prompt(service: AIExtractionService) -> tuple[str, str]:
+    provider = getattr(service, "_provider", None)
+    model = getattr(provider, "model_name", None) or getattr(provider, "_model_name", None)
+    prompt = getattr(service, "_prompt_version", None)
+    return (str(model) if model else "unknown-model", str(prompt) if prompt else "unknown-prompt")
+
+
+def _cache_key(branch: str, case_id: str, level: str, model: str, prompt: str) -> str:
+    raw = f"{branch}__{case_id}__{level}__{model}__{prompt}"
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in raw)
+
+
+def _summarize(results: list[BranchEvalCaseResult]) -> dict[str, Any]:
+    grouped: dict[tuple[str, str], list[BranchEvalCaseResult]] = {}
+    for r in results:
+        grouped.setdefault((r.branch, r.level), []).append(r)
+    summary: dict[str, Any] = {}
+    for (branch, level), items in sorted(grouped.items()):
+        scored = [
+            r
+            for r in items
+            if not r.skipped_budget
+            and r.actual_status not in {_SKIPPED_BUDGET, _SKIPPED_RATE_LIMITED}
+        ]
+        field_accuracy: dict[str, str] = {}
+        all_fields = sorted({f for r in scored for f in r.field_results})
+        for field in all_fields:
+            denom = sum(1 for r in scored if field in r.field_results)
+            correct = sum(1 for r in scored if r.field_results.get(field))
+            field_accuracy[field] = str(Decimal(correct) / Decimal(denom)) if denom else "0"
+        known_costs = [r.estimated_cost_usd for r in scored if r.estimated_cost_usd is not None]
+        lines_expected = sum(r.lines_expected for r in scored)
+        lines_matched = sum(r.lines_matched for r in scored)
+        summary.setdefault(branch, {})[level] = {
+            "cases": len(scored),
+            "skipped": len(items) - len(scored),
+            "field_accuracy": field_accuracy,
+            "document_exact_rate": str(
+                Decimal(sum(1 for r in scored if r.critical_all_correct)) / Decimal(len(scored))
+            )
+            if scored
+            else "0",
+            "false_accept_count": sum(1 for r in scored if r.false_accept),
+            "false_reject_count": sum(1 for r in scored if r.false_reject),
+            "line_items_matched": lines_matched,
+            "line_items_expected": lines_expected,
+            "line_item_accuracy": str(Decimal(lines_matched) / Decimal(lines_expected))
+            if lines_expected
+            else "0",
+            "description_similarity_avg": str(
+                sum((r.description_similarity for r in scored), Decimal("0")) / Decimal(len(scored))
+            )
+            if scored
+            else "0",
+            "total_input_tokens": sum(r.input_tokens for r in scored),
+            "total_output_tokens": sum(r.output_tokens for r in scored),
+            "total_known_cost_usd": str(sum(known_costs, Decimal("0"))),
+            "unknown_cost_count": sum(1 for r in scored if r.estimated_cost_usd is None),
+            "avg_latency_ms": int(sum(r.latency_ms for r in scored) / len(scored)) if scored else 0,
+        }
+    return summary
+
+
+def run_einvoice_eval(
+    *,
+    manifest_path: Path,
+    branch_services: dict[str, AIExtractionService],
+    cache_dir: Path | None = None,
+    max_calls: int | None = None,
+    throttle_seconds: float = 0.0,
+    sleep: Any = time.sleep,
+) -> EinvoiceEvalReport:
+    """Run PRD-002 einvoice eval branches over a synthetic manifest (T-206).
+
+    Branch keys: ``xml`` (signed XML + error variants), ``textlayer`` (PDF
+    text layer), ``ocr-<level>`` (per-page scans joined, OCR'd locally).
+    Refuses to run unless the manifest is marked ``synthetic: true`` so real
+    documents can never be sent to a free-tier provider by accident. Results
+    are cached per (case, branch, level, model, prompt_version); ``max_calls``
+    caps uncached provider calls and a 429 in validation errors stops the
+    current branch (remaining cases are reported as skipped, never retried
+    blindly).
+    """
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("synthetic") is not True:
+        raise ValueError("Refusing to run einvoice eval: manifest is not marked synthetic:true")
+    base_dir = manifest_path.parent
+    cases: list[dict[str, Any]] = list(manifest.get("cases") or [])
+    variants: list[dict[str, Any]] = list(manifest.get("xml_variants") or [])
+    actor = ActorContext(actor_id="eval-runner", role=ActorRole.N8N_BOT)
+
+    # Resolve each branch into (case_id, level, filename, extractor) jobs.
+    jobs: list[tuple[str, str, str, str, dict[str, Any], str]] = []
+    for branch in branch_services:
+        if branch == "xml":
+            for case in cases:
+                jobs.append(
+                    (branch, str(case["id"]), "xml", str(case["xml"]), case, "application/xml")
+                )
+            for variant in variants:
+                jobs.append(
+                    (
+                        branch,
+                        str(variant["id"]),
+                        "xml-variant",
+                        str(variant["xml"]),
+                        variant,
+                        "application/xml",
+                    )
+                )
+        elif branch == "textlayer":
+            for case in cases:
+                jobs.append(
+                    (
+                        branch,
+                        str(case["id"]),
+                        "clean-pdf",
+                        str(case["pdf"]),
+                        case,
+                        "application/pdf",
+                    )
+                )
+        elif branch.startswith("ocr-"):
+            level = branch[len("ocr-") :]
+            for case in cases:
+                scans = (case.get("scans") or {}).get(level) or []
+                if scans:
+                    # One job per document: pages are OCR'd and joined below.
+                    jobs.append((branch, str(case["id"]), level, str(scans[0]), case, "image/jpeg"))
+        else:
+            raise ValueError(f"Unknown eval branch: {branch!r}")
+
+    results: list[BranchEvalCaseResult] = []
+    calls_made = 0
+    rate_limited_branches: set[str] = set()
+
+    for branch, case_id, level, rel_file, entry, content_type in jobs:
+        service = branch_services[branch]
+        model_name, prompt_version = _provider_model_and_prompt(service)
+        expected: dict[str, Any] = entry.get("expected") or {}
+        expected_status = str(entry.get("expected_xml_status") or "EXTRACTED")
+        cache_path: Path | None = None
+        if cache_dir is not None:
+            cache_path = cache_dir / (
+                _cache_key(branch, case_id, level, model_name, prompt_version) + ".json"
+            )
+
+        cached: dict[str, Any] | None = None
+        if cache_path is not None and cache_path.exists():
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if (
+                loaded.get("model_name") == model_name
+                and loaded.get("prompt_version") == prompt_version
+            ):
+                cached = loaded
+
+        if cached is None:
+            if branch in rate_limited_branches:
+                results.append(
+                    BranchEvalCaseResult(
+                        case_id=case_id,
+                        branch=branch,
+                        level=level,
+                        filename=Path(rel_file).name,
+                        expected_status=expected_status,
+                        actual_status=_SKIPPED_RATE_LIMITED,
+                        field_results={},
+                        critical_all_correct=False,
+                        lines_expected=0,
+                        lines_matched=0,
+                        description_similarity=Decimal("0"),
+                        false_accept=False,
+                        false_reject=False,
+                        from_cache=False,
+                        skipped_budget=True,
+                        latency_ms=0,
+                        input_tokens=0,
+                        output_tokens=0,
+                        estimated_cost_usd=None,
+                    )
+                )
+                continue
+            if max_calls is not None and calls_made >= max_calls:
+                results.append(
+                    BranchEvalCaseResult(
+                        case_id=case_id,
+                        branch=branch,
+                        level=level,
+                        filename=Path(rel_file).name,
+                        expected_status=expected_status,
+                        actual_status=_SKIPPED_BUDGET,
+                        field_results={},
+                        critical_all_correct=False,
+                        lines_expected=0,
+                        lines_matched=0,
+                        description_similarity=Decimal("0"),
+                        false_accept=False,
+                        false_reject=False,
+                        from_cache=False,
+                        skipped_budget=True,
+                        latency_ms=0,
+                        input_tokens=0,
+                        output_tokens=0,
+                        estimated_cost_usd=None,
+                    )
+                )
+                continue
+            if throttle_seconds > 0:
+                sleep(throttle_seconds)
+            calls_made += 1
+            file_path = base_dir / rel_file
+            raw_bytes = file_path.read_bytes()
+            if branch == "textlayer":
+                document = pypdfium2.PdfDocument(raw_bytes)
+                try:
+                    text = "\n".join(str(page.get_textpage().get_text_range()) for page in document)
+                finally:
+                    document.close()
+                send_bytes: bytes = text.encode("utf-8")
+                send_type = "text/plain"
+                send_name = f"{case_id}.txt"
+            elif branch.startswith("ocr-"):
+                # OCR every page of the document locally, join the text, and
+                # score once at document level. The branch service receives
+                # text/plain (the OCR wrapper passes text through; a plain
+                # inner provider receives the same reconstructed text).
+                provider_obj = getattr(service, "_provider", None)
+                dpi = int(getattr(provider_obj, "_dpi", 300) or 300)
+                lang = str(getattr(provider_obj, "_lang", "vie+eng") or "vie+eng")
+                scan_rels = (entry.get("scans") or {}).get(level) or [rel_file]
+                joined = "\n".join(
+                    ocr_invoice_text(
+                        (base_dir / str(scan_rel)).read_bytes(),
+                        "image/jpeg",
+                        dpi=dpi,
+                        lang=lang,
+                    )
+                    for scan_rel in scan_rels
+                )
+                send_bytes = joined.encode("utf-8")
+                send_type = "text/plain"
+                send_name = f"{case_id}.txt"
+            else:
+                send_bytes = raw_bytes
+                send_type = content_type
+                send_name = file_path.name
+            record, _math, _dedup = service.extract_invoice(
+                file_bytes=send_bytes,
+                filename=send_name,
+                content_type=send_type,
+                actor=actor,
+            )
+            cached = {
+                "model_name": model_name,
+                "prompt_version": prompt_version,
+                "status": str(record.status),
+                "confidence": str(record.confidence),
+                "extracted_payload": record.extracted_payload,
+                "validation_errors": list(record.validation_errors),
+                "latency_ms": int(record.latency_ms),
+                "input_tokens": int(record.input_tokens),
+                "output_tokens": int(record.output_tokens),
+                "estimated_cost_usd": (
+                    str(record.estimated_cost_usd)
+                    if record.estimated_cost_usd is not None
+                    else None
+                ),
+            }
+            if cache_path is not None:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(
+                    json.dumps(cached, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            if any("429" in e for e in record.validation_errors):
+                rate_limited_branches.add(branch)
+            from_cache = False
+        else:
+            from_cache = True
+
+        assert cached is not None
+        payload = cached.get("extracted_payload")
+        field_results, lines_expected, lines_matched, similarity = _score_payload(
+            expected, payload if isinstance(payload, dict) else None
+        )
+        actual_status = str(cached["status"])
+        accepted = actual_status == "EXTRACTED"
+        critical_correct = bool(field_results) and all(field_results.values())
+        if not expected:
+            critical_correct = actual_status == expected_status
+        false_accept = accepted and not (expected_status == "EXTRACTED" and critical_correct)
+        false_reject = expected_status == "EXTRACTED" and not accepted
+        cost_raw = cached.get("estimated_cost_usd")
+        results.append(
+            BranchEvalCaseResult(
+                case_id=case_id,
+                branch=branch,
+                level=level,
+                filename=Path(rel_file).name,
+                expected_status=expected_status,
+                actual_status=actual_status,
+                field_results=field_results,
+                critical_all_correct=critical_correct,
+                lines_expected=lines_expected,
+                lines_matched=lines_matched,
+                description_similarity=similarity,
+                false_accept=false_accept,
+                false_reject=false_reject,
+                from_cache=from_cache,
+                skipped_budget=False,
+                latency_ms=int(cached.get("latency_ms") or 0),
+                input_tokens=int(cached.get("input_tokens") or 0),
+                output_tokens=int(cached.get("output_tokens") or 0),
+                estimated_cost_usd=Decimal(str(cost_raw)) if cost_raw is not None else None,
+            )
+        )
+
+    return EinvoiceEvalReport(results=results, summary=_summarize(results))
