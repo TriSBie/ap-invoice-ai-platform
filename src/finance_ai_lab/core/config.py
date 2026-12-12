@@ -42,11 +42,12 @@ class Settings(BaseSettings):
     erp_outbox_max_attempts: ErpOutboxMaxAttempts = 5
 
     # AI Extraction configuration (Trust Boundary #2: LLM output is always untrusted input)
-    ai_provider: Literal["local", "gemini", "openai_compatible"] = "local"
+    ai_provider: Literal["local", "gemini", "openai_compatible", "ocr_gemini"] = "local"
     ai_model_name: str = DEFAULT_GEMINI_MODEL
     ai_prompt_version: str = "ap-invoice-v2"
     ai_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
     ai_max_file_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
+    ocr_dpi: int = Field(default=300, ge=72, le=600)
     ai_min_confidence: Decimal = Field(default=Decimal("0.75"), ge=Decimal("0"), le=Decimal("1"))
     gemini_api_key: SecretStr | None = None
     # OpenAI-compatible AI Gateway (e.g. 9router http://127.0.0.1:20128/v1, LiteLLM, OpenRouter)
@@ -60,8 +61,8 @@ class Settings(BaseSettings):
     def validate_security_and_provider(self) -> "Settings":
         if self.n8n_api_key.get_secret_value() == self.portal_api_key.get_secret_value():
             raise ValueError("N8N_API_KEY and PORTAL_API_KEY must be different")
-        if self.ai_provider == "gemini" and self.gemini_api_key is None:
-            raise ValueError("GEMINI_API_KEY is required when AI_PROVIDER=gemini")
+        if self.ai_provider in {"gemini", "ocr_gemini"} and self.gemini_api_key is None:
+            raise ValueError("GEMINI_API_KEY is required when AI_PROVIDER=gemini or ocr_gemini")
         if self.ai_provider == "openai_compatible" and (
             self.ai_api_key is None or not (self.ai_base_url or "").strip()
         ):

@@ -3,11 +3,15 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
 from typing import Any, Protocol
 
 import httpx
+import pypdfium2  # type: ignore[import-untyped]
+import pytesseract  # type: ignore[import-untyped]
+from PIL import Image
 
 from finance_ai_lab.core.config import DEFAULT_GEMINI_MODEL
 
@@ -431,6 +435,114 @@ class GeminiVisionInvoiceExtractor:
             output_tokens=output_tokens,
             estimated_cost_usd=cost,
             latency_ms=latency_ms,
+        )
+
+
+def _ocr_pdf_text(file_bytes: bytes, *, dpi: int, lang: str) -> str:
+    document = pypdfium2.PdfDocument(file_bytes)
+    pages: list[str] = []
+    try:
+        for page in document:
+            image = page.render(scale=dpi / 72).to_pil()
+            pages.append(str(pytesseract.image_to_string(image, lang=lang)))
+    finally:
+        document.close()
+    return "\n".join(pages)
+
+
+def _ocr_image_text(file_bytes: bytes, *, lang: str) -> str:
+    with Image.open(BytesIO(file_bytes)) as image:
+        return str(pytesseract.image_to_string(image, lang=lang))
+
+
+def ocr_invoice_text(file_bytes: bytes, content_type: str, *, dpi: int, lang: str) -> str:
+    """OCR a PDF/image invoice to text locally (Tesseract, $0 marginal cost)."""
+    if content_type == "application/pdf":
+        return _ocr_pdf_text(file_bytes, dpi=dpi, lang=lang)
+    if content_type in {"image/png", "image/jpeg"}:
+        return _ocr_image_text(file_bytes, lang=lang)
+    if content_type == "text/plain":
+        return file_bytes.decode("utf-8")
+    raise ValueError(f"OCR does not support content type {content_type!r}")
+
+
+class OcrGeminiInvoiceExtractor:
+    """Local OCR (Tesseract) followed by a text-capable inner provider.
+
+    Branch A of PRD-002: render each PDF page at ``dpi`` (or OCR the image
+    directly), then hand the reconstructed text to the inner provider
+    (Gemini in production wiring) as ``text/plain``. OCR itself is local and
+    free; only the inner LLM call can consume quota/cost, and its tokens and
+    cost estimate are carried through unchanged. Any OCR failure (missing
+    binary, empty text) returns an error result so the service falls back to
+    MANUAL_ENTRY instead of failing with a 500.
+    """
+
+    provider_name = "ocr_gemini"
+
+    def __init__(
+        self,
+        inner: InvoiceExtractorProvider,
+        *,
+        dpi: int = 300,
+        lang: str = "vie+eng",
+    ) -> None:
+        self._inner = inner
+        self._dpi = dpi
+        self._lang = lang
+
+    def _inner_model_name(self) -> str:
+        model_name = getattr(self._inner, "model_name", None) or getattr(
+            self._inner, "_model_name", None
+        )
+        return str(model_name) if model_name else self.provider_name
+
+    def extract(
+        self,
+        *,
+        file_bytes: bytes,
+        content_type: str,
+        filename: str,
+        prompt_version: str,
+    ) -> ProviderRawResult:
+        started = time.perf_counter()
+        try:
+            text = ocr_invoice_text(file_bytes, content_type, dpi=self._dpi, lang=self._lang)
+        except Exception as exc:
+            return ProviderRawResult(
+                provider=self.provider_name,
+                model_name=self._inner_model_name(),
+                raw_json=None,
+                raw_text=None,
+                input_tokens=0,
+                output_tokens=0,
+                estimated_cost_usd=Decimal("0.000000"),
+                latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                error=f"OCR extraction failed: {type(exc).__name__}: {exc}",
+            )
+        if not text.strip():
+            return ProviderRawResult(
+                provider=self.provider_name,
+                model_name=self._inner_model_name(),
+                raw_json=None,
+                raw_text=None,
+                input_tokens=0,
+                output_tokens=0,
+                estimated_cost_usd=Decimal("0.000000"),
+                latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                error="OCR produced no text",
+            )
+        result = self._inner.extract(
+            file_bytes=text.encode("utf-8"),
+            content_type="text/plain",
+            filename="ocr.txt",
+            prompt_version=prompt_version,
+        )
+        total_ms = max(1, int((time.perf_counter() - started) * 1000))
+        return replace(
+            result,
+            provider=self.provider_name,
+            latency_ms=max(result.latency_ms, total_ms),
         )
 
 

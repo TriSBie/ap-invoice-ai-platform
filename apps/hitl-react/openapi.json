@@ -812,7 +812,7 @@
           "AI Extraction"
         ],
         "summary": "Extract Invoice Document",
-        "description": "Uploads an invoice file (PDF/PNG/JPEG/TXT), deduplicates by SHA-256, and extracts JSON.\n\nOn low confidence, invalid LLM JSON, or provider failure, records and returns MANUAL_ENTRY\ninstead of guessing or failing with 500.",
+        "description": "Uploads a PDF, PNG, JPEG, TXT or signed XML invoice and extracts its fields.\n\nOn low confidence, invalid LLM JSON, or provider failure, records and returns MANUAL_ENTRY\ninstead of guessing or failing with 500.",
         "operationId": "extract_invoice_document_api_v1_ai_extraction_invoices_post",
         "parameters": [
           {
@@ -1982,7 +1982,14 @@
             "title": "Output Tokens"
           },
           "estimated_cost_usd": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Estimated Cost Usd"
           },
           "latency_ms": {
@@ -2119,6 +2126,11 @@
           "avg_latency_ms": {
             "type": "integer",
             "title": "Avg Latency Ms"
+          },
+          "unknown_cost_count": {
+            "type": "integer",
+            "title": "Unknown Cost Count",
+            "default": 0
           }
         },
         "type": "object",

@@ -154,7 +154,7 @@ export interface paths {
         put?: never;
         /**
          * Extract Invoice Document
-         * @description Uploads an invoice file (PDF/PNG/JPEG/TXT), deduplicates by SHA-256, and extracts JSON.
+         * @description Uploads a PDF, PNG, JPEG, TXT or signed XML invoice and extracts its fields.
          *
          *     On low confidence, invalid LLM JSON, or provider failure, records and returns MANUAL_ENTRY
          *     instead of guessing or failing with 500.
@@ -459,7 +459,7 @@ export interface components {
             /** Output Tokens */
             output_tokens: number;
             /** Estimated Cost Usd */
-            estimated_cost_usd: string;
+            estimated_cost_usd: string | null;
             /** Latency Ms */
             latency_ms: number;
             /** Extracted Payload */
@@ -506,6 +506,11 @@ export interface components {
             total_estimated_cost_usd: string;
             /** Avg Latency Ms */
             avg_latency_ms: number;
+            /**
+             * Unknown Cost Count
+             * @default 0
+             */
+            unknown_cost_count: number;
         };
         /**
          * ExtractionStatus

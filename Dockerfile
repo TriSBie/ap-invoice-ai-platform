@@ -28,6 +28,12 @@ RUN groupadd --gid 10001 appuser \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
+
+# Tesseract OCR binary (CPU, free) for the ocr_gemini extraction branch.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --chown=appuser:appuser scripts/migrate.py ./scripts/migrate.py
 

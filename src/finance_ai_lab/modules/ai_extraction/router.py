@@ -11,6 +11,7 @@ from finance_ai_lab.modules.ai_extraction.providers import (
     GeminiVisionInvoiceExtractor,
     InvoiceExtractorProvider,
     LocalStructuredInvoiceExtractor,
+    OcrGeminiInvoiceExtractor,
     OpenAICompatibleInvoiceExtractor,
 )
 from finance_ai_lab.modules.ai_extraction.repository import (
@@ -30,6 +31,15 @@ router = APIRouter(prefix="/api/v1/ai-extraction", tags=["AI Extraction"])
 
 
 def build_extractor_provider(settings: Settings) -> InvoiceExtractorProvider:
+    if settings.ai_provider == "ocr_gemini":
+        if settings.gemini_api_key is None:
+            raise RuntimeError("GEMINI_API_KEY is required when AI_PROVIDER=ocr_gemini")
+        inner = GeminiVisionInvoiceExtractor(
+            api_key=settings.gemini_api_key.get_secret_value(),
+            model_name=settings.ai_model_name,
+            timeout_seconds=settings.ai_timeout_seconds,
+        )
+        return OcrGeminiInvoiceExtractor(inner, dpi=settings.ocr_dpi)
     if settings.ai_provider == "gemini":
         if settings.gemini_api_key is None:
             raise RuntimeError("GEMINI_API_KEY is required when AI_PROVIDER=gemini")
