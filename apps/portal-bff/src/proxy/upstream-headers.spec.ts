@@ -14,6 +14,7 @@ describe("buildUpstreamHeaders", () => {
         "x-api-key": "browser-guess",
         "x-actor-id": "checker.binh",
         "x-actor-role": "ADMIN",
+        "idempotency-key": "invoice-create-123",
       },
       actor,
       "req-1",
@@ -22,6 +23,7 @@ describe("buildUpstreamHeaders", () => {
 
     expect(headers).toEqual({
       "content-type": "application/json",
+      "idempotency-key": "invoice-create-123",
       "x-api-key": "portal-key",
       "x-actor-id": "maker.an",
       "x-actor-role": "MAKER",

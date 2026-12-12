@@ -10,6 +10,7 @@ const FORWARDED_REQUEST_HEADERS = [
   "accept-language",
   "content-length",
   "content-type",
+  "idempotency-key",
   "if-none-match",
   "user-agent",
 ] as const;
@@ -33,7 +34,7 @@ export function buildUpstreamHeaders(
   requestId: string,
   portalApiKey: string,
 ): OutgoingHttpHeaders {
-  const headers: OutgoingHttpHeaders = {};
+  const headers: Record<string, string | string[]> = {};
   for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = incoming[name];
     if (value !== undefined) headers[name] = value;
