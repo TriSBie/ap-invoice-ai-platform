@@ -88,12 +88,15 @@ def dispatch_outbox_batch(
 
 @router.post("/outbox/{outbox_id}/retry", response_model=OutboxRetryResponse)
 def retry_failed_outbox_item(
+    request: Request,
     outbox_id: int,
-    _actor: AdminActorDep,
+    actor: AdminActorDep,
     service: ErpServiceDep,
 ) -> OutboxRetryResponse:
     """Resets a FAILED outbox record back to PENDING for immediate re-dispatch."""
-    return service.retry_failed_item(outbox_id)
+    return service.retry_failed_item(
+        outbox_id, actor=actor, request_id=getattr(request.state, "request_id", None)
+    )
 
 
 @router.get("/reconciliation", response_model=ReconciliationReportDTO)

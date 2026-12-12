@@ -1,8 +1,10 @@
 # ADR-002: Xác thực người dùng Portal bằng session cookie, bỏ danh tính tự khai
 
 - **Date:** 2026-12-11
-- **Status:** Proposed (chờ làm cùng nhánh React `feat/portal-bff`)
+- **Status:** Superseded (2026-12-12) bởi ADR-003 trên nhánh `feat/portal-bff`.
 - **Owner đề xuất:** backend làm phần API + `/hitl`; phiên React làm phần `apps/hitl-react` cùng đợt
+
+Hướng tích hợp đã chọn là React + NestJS BFF + Redis. BFF lấy actor từ phiên và giữ `PORTAL_API_KEY` ở phía server, nên có thể giữ hợp đồng FastAPI và tích hợp n8n hiện tại. Cho tới khi nhánh Portal được tích hợp, `main` vẫn phục vụ bản `/hitl` của lab.
 
 ## 1. Context
 

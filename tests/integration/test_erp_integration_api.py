@@ -241,6 +241,25 @@ def test_erp_failure_backoff_and_manual_retry(
     )
     assert retry_conflict.status_code == 409
     assert retry_conflict.json()["error"]["code"] == "OUTBOX_NOT_RETRYABLE"
+    detail = tc.get(
+        f"/api/v1/finance-ap/invoices/{inv_id}",
+        headers=_headers(PORTAL_KEY, "u-erp-checker", "CHECKER"),
+    )
+    assert detail.status_code == 200, detail.text
+    retry_logs = [
+        row for row in detail.json()["approval_logs"] if row["action"] == "ERP_OUTBOX_RETRIED"
+    ]
+    assert len(retry_logs) == 1
+    audit = retry_logs[0]
+    assert audit["actor_id"] == "u-erp-admin"
+    assert audit["actor_role"] == "ADMIN"
+    assert audit["request_id"] == retry_res.headers["X-Request-ID"]
+    assert (audit["from_status"], audit["to_status"]) == ("FAILED", "PENDING")
+    assert audit["snapshot_json"] == {
+        "outbox_id": outbox_id,
+        "previous_outbox_attempts": 1,
+        "outbox_attempts": 0,
+    }
 
 
 def test_stale_processing_outbox_reclaimed_after_worker_crash(

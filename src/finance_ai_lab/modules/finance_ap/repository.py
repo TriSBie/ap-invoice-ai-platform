@@ -101,6 +101,7 @@ class InvoiceRecord:
     updated_at: datetime
     invoice_template_code: str | None = None
     invoice_series: str | None = None
+    legacy_invoice_no: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +222,7 @@ def _row_to_invoice(row: dict[str, Any]) -> InvoiceRecord:
         updated_at=row["updated_at"],
         invoice_template_code=row["invoice_template_code"],
         invoice_series=row["invoice_series"],
+        legacy_invoice_no=row.get("legacy_invoice_no"),
     )
 
 
@@ -325,7 +327,16 @@ def _append_approval_log(
 _POSSIBLE_DUPLICATES_SQL = """
         SELECT id FROM invoices
         WHERE vendor_tax_code = %(vendor)s
-          AND invoice_no = %(invoice_no)s
+          AND (
+              invoice_no = %(invoice_no)s
+              OR (
+                  ((invoice_template_code IS NOT NULL AND invoice_series IS NOT NULL)
+                   OR (%(template)s::text IS NOT NULL AND %(series)s::text IS NOT NULL))
+                  AND invoice_no ~ '^[0-9]+$'
+                  AND %(invoice_no)s ~ '^[0-9]+$'
+                  AND ltrim(invoice_no, '0') = ltrim(%(invoice_no)s, '0')
+              )
+          )
           AND status <> 'REJECTED'
           AND (invoice_template_code IS NULL OR %(template)s::text IS NULL
                OR invoice_template_code = %(template)s)

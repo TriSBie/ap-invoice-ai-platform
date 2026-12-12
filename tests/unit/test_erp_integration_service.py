@@ -172,7 +172,9 @@ class FakeErpOutboxRepository:
             self.events.append(f"mark_failed_end:{outbox_id}")
             self.in_tx = False
 
-    def reset_for_manual_retry(self, outbox_id: int) -> ErpOutboxRow:
+    def reset_for_manual_retry(
+        self, outbox_id: int, *, actor_id: str, actor_role: str, request_id: str | None
+    ) -> ErpOutboxRow:
         row = self._rows.get(outbox_id)
         if row is None:
             raise NotFoundError(
@@ -456,18 +458,19 @@ def test_retry_failed_item_resets_and_enforces_state_guards() -> None:
         ]
     )
     service = ErpIntegrationService(repo=repo)
+    actor = ActorContext(actor_id="u-erp-admin", role=ActorRole.ADMIN)
 
-    retried = service.retry_failed_item(10)
+    retried = service.retry_failed_item(10, actor=actor)
     assert retried.outbox_id == 10
     assert retried.status == OutboxStatus.PENDING
     assert retried.attempts == 0
 
     with pytest.raises(ConflictError) as conflict_exc:
-        service.retry_failed_item(11)
+        service.retry_failed_item(11, actor=actor)
     assert conflict_exc.value.code == "OUTBOX_NOT_RETRYABLE"
 
     with pytest.raises(NotFoundError) as not_found_exc:
-        service.retry_failed_item(999)
+        service.retry_failed_item(999, actor=actor)
     assert not_found_exc.value.code == "OUTBOX_NOT_FOUND"
 
 

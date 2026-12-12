@@ -252,8 +252,11 @@ class FinanceAPService:
 
         existing = repo.get_by_idempotency_key(clean_key)
         if existing is not None:
-            # Rows stored before amount normalization carry the legacy hash.
-            if existing.request_hash not in (request_hash, _legacy_request_hash(payload)):
+            hashes: tuple[str, ...] = (request_hash, _legacy_request_hash(payload))
+            if existing.legacy_invoice_no is not None and existing.invoice_no == payload.invoice_no:
+                previous = payload.model_copy(update={"invoice_no": existing.legacy_invoice_no})
+                hashes += (_canonical_request_hash(previous), _legacy_request_hash(previous))
+            if existing.request_hash not in hashes:
                 raise ConflictError(
                     code="IDEMPOTENCY_PAYLOAD_MISMATCH",
                     message="Idempotency-Key was already used with a different payload",

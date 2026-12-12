@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Shared with the standalone ERP worker, which reads it without building Settings (no API keys).
 ErpOutboxMaxAttempts = Annotated[int, Field(ge=1, le=50)]
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 class Settings(BaseSettings):
@@ -42,7 +43,7 @@ class Settings(BaseSettings):
 
     # AI Extraction configuration (Trust Boundary #2: LLM output is always untrusted input)
     ai_provider: Literal["local", "gemini", "openai_compatible"] = "local"
-    ai_model_name: str = "gemini-2.5-flash"
+    ai_model_name: str = DEFAULT_GEMINI_MODEL
     ai_prompt_version: str = "ap-invoice-v2"
     ai_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
     ai_max_file_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)

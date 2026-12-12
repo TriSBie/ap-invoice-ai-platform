@@ -336,6 +336,85 @@ def test_same_invoice_no_in_different_series_are_distinct_invoices(
     assert snapshot["invoice_series"] == "C26TAA"
 
 
+def test_xml_and_ocr_numbers_share_one_ledger_identity(db_client: TestClient) -> None:
+    invoice_no = str(uuid.uuid4().int)
+    payload = _vn_einvoice_payload(invoice_no, "C26TAA")
+    headers = _headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"xml-{invoice_no}")
+    first = db_client.post("/api/v1/finance-ap/invoices", headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+
+    # The first payload represents mapped XML. Send the padded OCR representation
+    # through extraction and auto-submit, with a different idempotency key.
+    content = (
+        f"INVOICE_NO: 000{invoice_no}\n"
+        "VENDOR_TAX_CODE: 0305550123\n"
+        "INVOICE_TEMPLATE_CODE: 1\n"
+        "INVOICE_SERIES: C26TAA\n"
+        "CURRENCY: VND\n"
+        "VAT_RATE: 0.08\n"
+        "SUBTOTAL: 1000000\n"
+        "VAT: 80000\n"
+        "TOTAL: 1080000\n"
+        "ITEM: Service fee | 1 | 1000000\n"
+    ).encode()
+    duplicate = db_client.post(
+        "/api/v1/ai-extraction/invoices?auto_submit=true",
+        headers={"X-API-Key": N8N_KEY},
+        files={"file": ("ocr.txt", content, "text/plain")},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["error"]["code"] == "DUPLICATE_INVOICE"
+
+    replay = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=headers,
+        json={**payload, "invoice_no": f"000{invoice_no}"},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first.json()["id"]
+
+
+def test_normalized_vn_invoice_replays_with_pre_migration_hash(db_client: TestClient) -> None:
+    invoice_no = str(uuid.uuid4().int)
+    payload = _vn_einvoice_payload(invoice_no, "C26TAA")
+    headers = _headers(PORTAL_KEY, "u-maker-01", "MAKER", idem_key=f"old-{invoice_no}")
+    first = db_client.post("/api/v1/finance-ap/invoices", headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+
+    old_number = f"000{invoice_no}"
+    old_request = InvoiceCreateRequest.model_validate(payload).model_copy(
+        update={"invoice_no": old_number}
+    )
+    old_hash = finance_ap_service._canonical_request_hash(old_request)
+    db = Database(TEST_DSN)
+    db.open()
+    try:
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE invoices SET legacy_invoice_no = %s, request_hash = %s WHERE id = %s",
+                (old_number, old_hash, first.json()["id"]),
+            )
+    finally:
+        db.close()
+
+    for representation in (invoice_no, old_number):
+        replay = db_client.post(
+            "/api/v1/finance-ap/invoices",
+            headers=headers,
+            json={**payload, "invoice_no": representation},
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["id"] == first.json()["id"]
+
+    changed = db_client.post(
+        "/api/v1/finance-ap/invoices",
+        headers=headers,
+        json={**payload, "invoice_no": "987654321"},
+    )
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["error"]["code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+
 def test_invoice_without_vn_identity_still_dedupes_on_vendor_and_number(
     db_client: TestClient,
 ) -> None:

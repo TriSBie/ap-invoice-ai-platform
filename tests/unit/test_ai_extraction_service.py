@@ -51,6 +51,11 @@ def test_estimate_cost_usd_uses_exact_decimal_math() -> None:
     )
 
 
+def test_estimate_cost_warns_on_missing_pricing(caplog: pytest.LogCaptureFixture) -> None:
+    assert estimate_cost_usd("unknown-model", 10, 20) == Decimal("0.000000")
+    assert "No token pricing configured for model 'unknown-model'" in caplog.text
+
+
 def test_settings_require_gemini_api_key_when_provider_is_gemini() -> None:
     with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
         Settings(
@@ -137,6 +142,7 @@ def test_gemini_vision_extractor_parses_structured_json_and_tracks_finops() -> N
         nonlocal captured_url
         captured_url = str(request.url)
         captured_headers.update(dict(request.headers))
+        assert "temperature" not in json.loads(request.content)["generationConfig"]
         payload: dict[str, Any] = {
             "invoice_no": "INV-GEM-001",
             "vendor_tax_code": "0301234567",
@@ -155,14 +161,26 @@ def test_gemini_vision_extractor_parses_structured_json_and_tracks_finops() -> N
         return httpx.Response(
             200,
             json={
-                "candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}],
-                "usageMetadata": {"promptTokenCount": 2000, "candidatesTokenCount": 400},
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "Internal reasoning"},
+                                {"text": json.dumps(payload)},
+                            ],
+                        },
+                    },
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 2000,
+                    "candidatesTokenCount": 400,
+                    "thoughtsTokenCount": 100,
+                },
             },
         )
 
     extractor = GeminiVisionInvoiceExtractor(
         api_key="secret-gemini-key-test",
-        model_name="gemini-2.5-flash",
         transport=httpx.MockTransport(handler),
     )
     service = AIExtractionService(provider=extractor)
@@ -177,11 +195,12 @@ def test_gemini_vision_extractor_parses_structured_json_and_tracks_finops() -> N
     # API key sent in header, never leaked in URL query params
     assert captured_headers.get("x-goog-api-key") == "secret-gemini-key-test"
     assert "secret-gemini-key-test" not in captured_url
+    assert "/gemini-3.5-flash-lite:generateContent" in captured_url
     assert record.status == "EXTRACTED"
     assert record.provider == "gemini"
     assert record.input_tokens == 2000
-    assert record.output_tokens == 400
-    assert record.estimated_cost_usd == Decimal("0.001600")
+    assert record.output_tokens == 500
+    assert record.estimated_cost_usd == Decimal("0.001850")
     assert math_preview is not None
     assert math_preview.is_valid_math is True
 

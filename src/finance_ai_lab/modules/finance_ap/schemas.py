@@ -143,6 +143,16 @@ class InvoiceCreateRequest(InvoiceValidateRequest):
                 raise ValueError("invoice_series must match C/K + 2-digit year + 3 letters")
         return value
 
+    @model_validator(mode="after")
+    def normalize_invoice_no(self) -> "InvoiceCreateRequest":
+        if (
+            self.invoice_template_code is not None
+            and self.invoice_series is not None
+            and re.fullmatch(r"[0-9]+", self.invoice_no)
+        ):
+            self.invoice_no = self.invoice_no.lstrip("0") or "0"
+        return self
+
 
 class InvoiceDTO(BaseModel):
     id: int

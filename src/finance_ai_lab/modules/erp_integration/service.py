@@ -157,8 +157,12 @@ class ErpIntegrationService:
             results=results,
         )
 
-    def retry_failed_item(self, outbox_id: int) -> OutboxRetryResponse:
-        updated = self._repo.reset_for_manual_retry(outbox_id)
+    def retry_failed_item(
+        self, outbox_id: int, *, actor: ActorContext, request_id: str | None = None
+    ) -> OutboxRetryResponse:
+        updated = self._repo.reset_for_manual_retry(
+            outbox_id, actor_id=actor.actor_id, actor_role=actor.role.value, request_id=request_id
+        )
         return OutboxRetryResponse(
             outbox_id=updated.id,
             status=OutboxStatus(updated.status),

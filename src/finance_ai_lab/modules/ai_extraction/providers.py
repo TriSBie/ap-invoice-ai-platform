@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -8,10 +9,15 @@ from typing import Any, Protocol
 
 import httpx
 
+from finance_ai_lab.core.config import DEFAULT_GEMINI_MODEL
+
+logger = logging.getLogger(__name__)
+
 # Transparent per-1M token pricing table (USD) used for FinOps cost estimation.
 # Local rule-based extractor has zero marginal API cost.
 MODEL_PRICING_PER_MILLION: dict[str, tuple[Decimal, Decimal]] = {
     "gemini-2.5-flash": (Decimal("0.30"), Decimal("2.50")),
+    "gemini-3.5-flash-lite": (Decimal("0.30"), Decimal("2.50")),
     "gemini-2.0-flash": (Decimal("0.10"), Decimal("0.40")),
     "gemini-2.5-pro": (Decimal("1.25"), Decimal("10.00")),
     "ag/claude-sonnet-5-5-low": (Decimal("3.00"), Decimal("15.00")),
@@ -111,9 +117,11 @@ _PROMPT_INJECTION_RE = re.compile(
 
 def estimate_cost_usd(model_name: str, input_tokens: int, output_tokens: int) -> Decimal:
     """Computes FinOps estimated USD cost using Decimal (never float)."""
-    input_rate, output_rate = MODEL_PRICING_PER_MILLION.get(
-        model_name, (Decimal("0"), Decimal("0"))
-    )
+    rates = MODEL_PRICING_PER_MILLION.get(model_name)
+    if rates is None:
+        logger.warning("No token pricing configured for model %r", model_name)
+        return Decimal("0.000000")
+    input_rate, output_rate = rates
     in_cost = (Decimal(input_tokens) * input_rate) / ONE_MILLION
     out_cost = (Decimal(output_tokens) * output_rate) / ONE_MILLION
     return (in_cost + out_cost).quantize(COST_QUANTUM, rounding=ROUND_HALF_UP)
@@ -308,7 +316,7 @@ class GeminiVisionInvoiceExtractor:
         self,
         *,
         api_key: str,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = DEFAULT_GEMINI_MODEL,
         timeout_seconds: float = 20.0,
         base_url: str = "https://generativelanguage.googleapis.com",
         transport: httpx.BaseTransport | None = None,
@@ -341,7 +349,6 @@ class GeminiVisionInvoiceExtractor:
                 }
             ],
             "generationConfig": {
-                "temperature": 0,
                 "responseMimeType": "application/json",
                 "responseSchema": GEMINI_RESPONSE_SCHEMA,
             },
@@ -386,15 +393,18 @@ class GeminiVisionInvoiceExtractor:
         latency_ms = max(1, int((time.perf_counter() - started) * 1000))
         usage = body.get("usageMetadata", {}) if isinstance(body, dict) else {}
         input_tokens = int(usage.get("promptTokenCount", 0) or 0)
-        output_tokens = int(usage.get("candidatesTokenCount", 0) or 0)
+        output_tokens = int(usage.get("candidatesTokenCount", 0) or 0) + int(
+            usage.get("thoughtsTokenCount", 0) or 0
+        )
         cost = estimate_cost_usd(self._model_name, input_tokens, output_tokens)
 
         try:
-            raw_text = str(body["candidates"][0]["content"]["parts"][0]["text"])
+            parts = body["candidates"][0]["content"]["parts"]
+            raw_text = "".join(str(part["text"]) for part in parts if not part.get("thought"))
             parsed = json.loads(raw_text)
             if not isinstance(parsed, dict):
                 raise ValueError("Model JSON output must be an object")
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
             return ProviderRawResult(
                 provider=self.provider_name,
                 model_name=self._model_name,

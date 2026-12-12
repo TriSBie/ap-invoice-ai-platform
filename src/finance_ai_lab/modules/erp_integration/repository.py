@@ -73,7 +73,9 @@ class ErpOutboxRepository(Protocol):
         expected_attempts: int | None = None,
     ) -> ErpOutboxRow: ...
 
-    def reset_for_manual_retry(self, outbox_id: int) -> ErpOutboxRow: ...
+    def reset_for_manual_retry(
+        self, outbox_id: int, *, actor_id: str, actor_role: str, request_id: str | None
+    ) -> ErpOutboxRow: ...
 
     def list_outbox(
         self,
@@ -327,7 +329,9 @@ class PostgresErpOutboxRepository:
                 )
             return _row_to_outbox(row)
 
-    def reset_for_manual_retry(self, outbox_id: int) -> ErpOutboxRow:
+    def reset_for_manual_retry(
+        self, outbox_id: int, *, actor_id: str, actor_role: str, request_id: str | None
+    ) -> ErpOutboxRow:
         with self._db.transaction() as conn:
             current = conn.execute(
                 "SELECT * FROM erp_outbox WHERE id = %s FOR UPDATE",
@@ -365,6 +369,27 @@ class PostgresErpOutboxRepository:
                     code="OUTBOX_NOT_FOUND",
                     message=f"Outbox record {outbox_id} not found",
                 )
+            conn.execute(
+                """
+                INSERT INTO approval_logs (
+                    invoice_id, action, actor_id, actor_role,
+                    from_status, to_status, request_id, snapshot_json
+                ) VALUES (%s, 'ERP_OUTBOX_RETRIED', %s, %s, 'FAILED', 'PENDING', %s, %s)
+                """,
+                (
+                    updated["aggregate_id"],
+                    actor_id,
+                    actor_role,
+                    request_id,
+                    Jsonb(
+                        {
+                            "outbox_id": outbox_id,
+                            "previous_outbox_attempts": current["attempts"],
+                            "outbox_attempts": updated["attempts"],
+                        }
+                    ),
+                ),
+            )
             return _row_to_outbox(updated)
 
     def list_outbox(

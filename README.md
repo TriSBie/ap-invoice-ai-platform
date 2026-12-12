@@ -69,7 +69,7 @@ docker compose up -d postgres
 | **n8n Automation** | `X-API-Key: <N8N_API_KEY>` | Cố định `svc-n8n` / `N8N_BOT` (bỏ qua mọi header role gửi kèm, không có quyền `APPROVE`) |
 | **Portal / HITL UI** | `X-API-Key: <PORTAL_API_KEY>` + `X-Actor-Id` + `X-Actor-Role` | `MAKER` / `CHECKER` / `ADMIN` (không được tự mạo danh `N8N_BOT`) |
 
-> Giới hạn hiện tại: danh tính Portal do trình duyệt tự khai qua header, nên SoD chỉ có hiệu lực khi tin người giữ portal key. Thiết kế thay thế (session cookie có chữ ký) nằm ở `docs/adr/002-portal-session-auth.md`, trạng thái **Proposed**.
+> Giới hạn hiện tại: danh tính Portal do trình duyệt tự khai qua header, nên SoD chỉ có hiệu lực khi tin người giữ portal key. Hướng thay thế là React + NestJS BFF + Redis (ADR-003 trên `feat/portal-bff`), đang chờ tích hợp.
 
 ---
 
