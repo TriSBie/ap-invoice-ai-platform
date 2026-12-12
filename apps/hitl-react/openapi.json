@@ -1625,6 +1625,26 @@
           }
         }
       }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Readiness Check",
+        "description": "Kubernetes readiness: receive traffic only when the DB answers.\n\nDeliberately separate from /health (liveness): /health stays 200 as\nlong as the process runs, /ready fails closed with 503 when no\ndatabase is configured or unreachable.",
+        "operationId": "readiness_check_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

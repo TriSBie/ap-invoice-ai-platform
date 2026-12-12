@@ -98,7 +98,7 @@ def backfill_legacy_migrations(conn: psycopg.Connection[tuple[object, ...]]) -> 
     return backfilled
 
 
-def apply_migrations(dsn: str, migrations_dir: Path) -> tuple[list[str], list[str]]:
+def _apply_migrations_inner(dsn: str, migrations_dir: Path) -> tuple[list[str], list[str]]:
     """Apply all pending *.sql migrations sorted by filename.
 
     Returns (backfilled_versions, newly_applied_versions).
@@ -140,6 +140,34 @@ def apply_migrations(dsn: str, migrations_dir: Path) -> tuple[list[str], list[st
             newly_applied.append(version)
 
     return backfilled, newly_applied
+
+
+# Two-int advisory lock key identifying the migration runner as a whole.
+_MIGRATION_LOCK_NAMESPACE = 727_001
+_MIGRATION_LOCK_ID = 1
+
+
+def apply_migrations(dsn: str, migrations_dir: Path) -> tuple[list[str], list[str]]:
+    """Apply pending migrations serialized across concurrent runners.
+
+    A session-level advisory lock on a dedicated autocommit connection is
+    held for the whole run, so two deploy pipelines (or a Job replay racing a
+    manual run) can never execute the same DDL concurrently. The loser waits,
+    then sees the winner's versions in schema_migrations and skips them. The
+    lock is released explicitly and also by the session ending.
+    """
+    with psycopg.connect(dsn, autocommit=True) as lock_conn:
+        lock_conn.execute(
+            "SELECT pg_advisory_lock(%s, %s)",
+            (_MIGRATION_LOCK_NAMESPACE, _MIGRATION_LOCK_ID),
+        )
+        try:
+            return _apply_migrations_inner(dsn, migrations_dir)
+        finally:
+            lock_conn.execute(
+                "SELECT pg_advisory_unlock(%s, %s)",
+                (_MIGRATION_LOCK_NAMESPACE, _MIGRATION_LOCK_ID),
+            )
 
 
 def build_parser(default_migrations_dir: Path) -> argparse.ArgumentParser:

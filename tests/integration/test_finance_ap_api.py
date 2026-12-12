@@ -2,6 +2,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from db_support import TEST_DSN
+from finance_ai_lab.core.config import Settings
+from finance_ai_lab.main import create_app
+
 
 def build_invoice_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
@@ -28,6 +32,22 @@ def test_health_attaches_request_id(client: TestClient) -> None:
     assert res.status_code == 200
     assert res.json()["status"] == "ok"
     assert res.headers.get("X-Request-ID")
+
+
+def test_ready_reports_db_ok(settings: Settings) -> None:
+    db_settings = settings.model_copy(update={"database_url": TEST_DSN})
+    with TestClient(create_app(db_settings)) as db_client:
+        res = db_client.get("/ready")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ready", "db": "ok"}
+
+
+def test_ready_returns_503_when_db_disabled(settings: Settings) -> None:
+    disabled = settings.model_copy(update={"database_url": None})
+    with TestClient(create_app(disabled)) as disabled_client:
+        res = disabled_client.get("/ready")
+    assert res.status_code == 503
+    assert res.json() == {"status": "not_ready", "db": "disabled"}
 
 
 def test_missing_api_key_returns_401(client: TestClient) -> None:

@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from finance_ai_lab.core.config import Settings, get_settings
 from finance_ai_lab.core.db import Database
@@ -16,6 +17,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -70,5 +72,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "env": app_settings.app_env,
             "db": "configured" if db is not None else "disabled",
         }
+
+    @application.get("/ready", tags=["System"])
+    def readiness_check() -> JSONResponse:
+        """Kubernetes readiness: receive traffic only when the DB answers.
+
+        Deliberately separate from /health (liveness): /health stays 200 as
+        long as the process runs, /ready fails closed with 503 when no
+        database is configured or unreachable.
+        """
+        if db is None:
+            return JSONResponse(status_code=503, content={"status": "not_ready", "db": "disabled"})
+        try:
+            with db.connection() as conn:
+                conn.execute("SELECT 1")
+        except Exception as exc:
+            logger.warning("readiness DB check failed: %s", type(exc).__name__)
+            return JSONResponse(
+                status_code=503, content={"status": "not_ready", "db": "unreachable"}
+            )
+        return JSONResponse(content={"status": "ready", "db": "ok"})
 
     return application
