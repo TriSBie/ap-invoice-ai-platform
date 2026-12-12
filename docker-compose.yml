@@ -42,11 +42,11 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://finance_app:finance_dev_password@postgres:5432/finance_ai_lab
-      # AI gateway (9router) chạy trên host: 127.0.0.1 trong container là loopback
-      # của chính container nên phải gọi qua host.docker.internal. Model "Claude"
-      # là alias gateway đang trả 200 (các model ag/* đang 403/404 ở upstream).
+      # AI gateway chạy trên host: 127.0.0.1 trong container là loopback của
+      # chính container nên phải gọi qua host.docker.internal.
+      # AI_MODEL_NAME không hardcode ở đây: lấy từ .env (env_file ở trên) để
+      # mỗi môi trường tự chọn model alias của gateway mình.
       AI_BASE_URL: http://host.docker.internal:20128/v1
-      AI_MODEL_NAME: Claude
     ports:
       - "8000:8000"
     depends_on:
