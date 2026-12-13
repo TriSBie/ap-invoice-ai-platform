@@ -808,7 +808,7 @@ footer { color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line
 <section class="panel" id="tong-quan" role="tabpanel">
   <div class="hero">
     <h1>Từ một hóa đơn đến một khoản phải trả</h1>
-    <p class="lead">Hóa đơn của nhà cung cấp đi qua tám chặng kiểm tra: tiếp nhận, đọc chứng từ, kiểm số, đối chiếu với đơn hàng, chờ duyệt, duyệt tách quyền, gửi sang ERP và đối soát. Nghi ngờ ở chặng nào thì dừng ở chặng đó chờ người xử lý — hệ thống thà chậm còn hơn ghi sai sổ.</p>
+    <p class="lead">Kế toán nhận hóa đơn số 101, tổng cộng 3.685.000 đồng. Số tiền cộng đúng, nhưng công ty đã nhận đủ hàng chưa? Theo hóa đơn này từ email đến màn hình duyệt để xem API kiểm được gì và việc nào vẫn cần kế toán quyết định.</p>
     <div class="cta">
       <button class="btn primary lg" type="button" data-go="bat-dau">Đi theo luồng <span aria-hidden="true">→</span></button>
       <button class="btn lg" type="button" data-cmdk aria-haspopup="dialog">Tìm nhanh <span class="kk" aria-hidden="true"><kbd class="kmod">Ctrl</kbd><kbd>K</kbd></span></button>
@@ -822,11 +822,11 @@ footer { color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line
   </div>
 
   <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Bản đồ</span><h2>Nhìn toàn cảnh trong một phút</h2><p>Mỗi ô mở một phần học tương ứng. Di chuột lên thẻ để thấy hiệu ứng nhẹ.</p></div></div>
+    <div class="blk-h"><div><span class="eyebrow">Bản đồ</span><h2>Nhìn toàn cảnh trong một phút</h2><p>Bắt đầu ở Luồng nghiệp vụ. Khi muốn xem các bảng nối với nhau thế nào, mở Sơ đồ &amp; dữ liệu.</p></div></div>
     <div class="bento">
       <button class="qcard tall spot" data-go="bat-dau"><span class="tile-h"><span class="eyebrow">01 · Luồng nghiệp vụ</span><b>Tám chặng của một hóa đơn</b><span class="tile-d">Từ lúc mail đến lúc ERP ghi nhận, và nơi nào hệ thống dừng lại chờ người.</span></span>
         <span class="viz wk" aria-hidden="true"><span><i>1</i><span>Nhận mail/webhook</span></span><span><i>2</i><span>Đọc chứng từ</span></span><span><i>3</i><span>Kiểm số</span></span><span><i>4</i><span>Đối chiếu PO–GRN</span></span><span><i>5</i><span>Chờ duyệt SoD</span></span><span><i>6</i><span>Gửi ERP qua outbox</span></span></span></button>
-      <button class="qcard span-8 tc-violet spot" data-go="bat-dau"><span class="tile-h"><span class="eyebrow">02 · Công nghệ</span><b>Những viên gạch chính</b><span class="tile-d">Mô-đun đơn khối: một tiến trình Python phục vụ cả ba bounded context, portal ở phía trước.</span></span>
+      <button class="qcard span-8 tc-violet spot" data-go="bat-dau"><span class="tile-h"><span class="eyebrow">02 · Công nghệ</span><b>Những viên gạch chính</b><span class="tile-d">Một API Python xử lý hóa đơn, lưu sổ và chuẩn bị dữ liệu gửi ERP. Kế toán làm việc trên portal.</span></span>
         <span class="viz techs" aria-hidden="true"><span style="--gc:var(--g3)">FastAPI</span><span style="--gc:var(--g3)">Pydantic v2</span><span style="--gc:var(--g2)">PostgreSQL 16</span><span style="--gc:var(--violet)">Redis</span><span style="--gc:var(--violet)">React 19</span><span style="--gc:var(--violet)">NestJS BFF</span><span style="--gc:var(--g2)">n8n</span><span style="--gc:var(--g1)">Tesseract OCR</span></span></button>
       <button class="qcard tc-g2 spot" data-go="so-do"><span class="tile-h"><span class="eyebrow">03 · Kiến trúc</span><b>Sơ đồ &amp; dữ liệu</b><span class="tile-d">Ba biểu đồ: toàn cảnh, chuỗi duyệt SoD và quan hệ các bảng.</span></span>
         <span class="viz" aria-hidden="true"><svg class="gen3" viewBox="0 0 300 118"><path class="e" d="M150 32 C150 56 51 52 51 80"/><path class="e" d="M150 32 V80"/><path class="e" d="M150 32 C150 56 249 52 249 80"/><rect class="k" x="112" y="6" width="76" height="26" rx="7"/><text x="150" y="23">Intake</text><rect class="n n1" x="4" y="80" width="94" height="30" rx="7"/><text x="51" y="99">API</text><rect class="n n2" x="103" y="80" width="94" height="30" rx="7"/><text x="150" y="99">DB</text><rect class="n n3" x="202" y="80" width="94" height="30" rx="7"/><text x="249" y="99">Worker</text></svg></span></button>
@@ -842,221 +842,82 @@ footer { color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line
 </section>
 
 <section class="panel" id="bat-dau" role="tabpanel" hidden>
-  <div class="phead"><span class="eyebrow">Học · 01</span><h1>Luồng nghiệp vụ</h1><p>Hãy tưởng tượng hóa đơn là một bộ hồ sơ giấy được chuyền qua các cửa kiểm tra. Mỗi cửa có một việc riêng; hồ sơ chỉ đi tiếp khi cửa trước đã kiểm xong.</p></div>
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Tám chặng</span><h2>Một hóa đơn đi qua tám cửa</h2></div><span class="count">từ mail đến ERP</span></div>
-    <ol class="steps">
-      <li><span><b>Tiếp nhận.</b> Chứng từ đến bằng webhook hoặc email. Với email, hệ thống tách từng đính kèm, giải nén ZIP và mỗi thư chỉ chuyển tiếp một tệp chính — có XML thì XML.</span></li>
-      <li><span><b>Đọc chứng từ.</b> File được kiểm kích thước và chữ ký thật trong file (magic bytes). XML ký số đi thẳng vào bộ đọc XML; file khác đi theo provider đã cấu hình.</span></li>
-      <li><span><b>Kiểm số.</b> Mọi số tiền tính lại bằng <code>Decimal</code>. Nếu tổng không cộng khớp, điểm tin cậy bị ép về 0 và hóa đơn dừng ở hàng nhập tay.</span></li>
-      <li><span><b>Đối chiếu ba chiều.</b> Số tiền và số lượng lũy kế được so với đơn hàng (PO) và biên nhận hàng (GRN) trong một giao dịch có khóa PO.</span></li>
-      <li><span><b>Chờ duyệt.</b> Máy không tự trả tiền: hóa đơn đạt kiểm vẫn chờ một người duyệt, người duyệt phải khác người tạo (SoD).</span></li>
-      <li><span><b>Duyệt nguyên tử.</b> Lệnh duyệt ghi đồng thời: hóa đơn thành <code>APPROVED</code>, một dòng nhật ký bất biến và một dòng outbox chờ gửi ERP.</span></li>
-      <li><span><b>Gửi ERP qua worker.</b> Worker lấy việc bằng lease, gửi ra ngoài rồi mới chốt kết quả; lỗi thì thử lại có giãn cách, hết lượt thì dừng chờ người kiểm tra.</span></li>
-      <li><span><b>Đối soát.</b> Chỉ khi không còn dòng lỗi và không còn hóa đơn mồ côi thì hệ thống mới báo sổ và ERP đang khớp nhau.</span></li>
-    </ol>
-  </div>
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Ba cửa kiểm tra tiền</span><h2>Đọc được, cộng đúng, đủ điều kiện chi</h2><p>Ba câu hỏi khác nhau — trả lời đúng câu này không có nghĩa là qua câu kia.</p></div></div>
-    <div class="cards3">
-      <article class="box wl"><header><span class="pill g2">Cửa 1</span><h3>Đọc được không?</h3></header><ul><li>File đúng định dạng thật, không chỉ đúng đuôi.</li><li>XML phải có chữ ký số hợp lệ theo CA cấu hình.</li><li>Ảnh mờ, chữ vỡ thì hệ thống dừng, không đoán.</li></ul></article>
-      <article class="box wl"><header><span class="pill g3">Cửa 2</span><h3>Cộng đúng không?</h3></header><ul><li>Tổng dòng bằng subtotal; subtotal − chiết khấu + VAT bằng tổng.</li><li>Điểm LLM tự chấm bị bỏ qua khi phép kiểm thất bại.</li></ul></article>
-      <article class="box wl"><header><span class="pill high">Cửa 3</span><h3>Đủ điều kiện chi?</h3></header><ul><li>Nhà cung cấp khớp PO, chưa vượt ngân sách PO/GNR.</li><li>Người duyệt khác người tạo; mỗi quyết định đều có audit.</li></ul></article>
-    </div>
-    <div class="sec trap"><h4>Bẫy hay gặp: điểm tin cậy của model</h4><ul><li>Model có thể tự chấm 0,97 trong khi đọc sai dòng thuế vì chứng từ ghi “10%” còn hệ thống quy định phân số 0.10. Vì vậy điểm dùng để quyết định là điểm **hiệu dụng** sau khi phép kiểm xác định chạy xong — phép kiểm fail thì điểm hiệu dụng bằng 0.</li></ul></div>
-  </div>
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Ví dụ bằng số</span><h2>Đi xuyên một hóa đơn thật trong bộ mẫu</h2></div></div>
-    <ol class="steps">
-      <li><span>Hóa đơn VND: subtotal 1.000.000, chiết khấu 100.000, VAT 8% trên 900.000 = 72.000, tổng phải trả **972.000**. Các phép kiểm toán đều khớp.</span></li>
-      <li><span>Nhưng MST nhà cung cấp sau chuẩn hóa (<code>0301234567-001</code>) không khớp MST chủ PO trong dữ liệu mẫu (<code>0309876543-001</code>), nên hóa đơn vào hàng chờ soát với lý do lệch nhà cung cấp.</span></li>
-      <li><span>Bài học từ ví dụ: <b>cộng đúng tiền</b> và <b>đủ điều kiện trả cho nhà cung cấp này</b> là hai kiểm tra riêng — một hóa đơn có thể đúng số học mà vẫn chưa được chi.</span></li>
-    </ol>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 1 · Tiếp nhận</span><h2>File vào cửa phải đúng loại thật, không chỉ đúng tên</h2><p>Mọi đường vào (API trực tiếp, webhook n8n, email) đều hội tụ về một cổng kiểm tra file duy nhất trước khi đọc nội dung.</p></div><span class="count">ai_extraction/service.py:56–127</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Chuẩn hóa loại file.</b> MIME được tách phần tham số và hạ chữ thường, phải nằm trong danh sách cho phép (PDF/PNG/JPEG/TXT/XML); ngoài danh sách trả 415.</span></li><li><span><b>Bước 2 — Kiểm kích thước và rỗng.</b> File rỗng trả 422, vượt trần cấu hình trả 413, trước khi tốn bất kỳ công trích xuất nào.</span></li><li><span><b>Bước 3 — Kiểm magic bytes.</b> PDF phải bắt đầu bằng <code>%PDF-</code>, PNG/JPEG theo chữ ký riêng của chúng; XML phải mở đầu bằng khai báo/phần tử XML; text thuần phải là UTF-8 không chứa byte NUL.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">python · ai_extraction/service.py:58–98 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>normalized_type = content_type.split(";", 1)[0].strip().lower()
-if normalized_type not in ALLOWED_CONTENT_TYPES:
-    raise DomainError(code="UNSUPPORTED_MEDIA_TYPE", ..., http_status=415)
-if len(file_bytes) == 0:
-    raise DomainError(code="EMPTY_FILE", ..., http_status=422)
-if len(file_bytes) &gt; max_file_bytes:
-    raise DomainError(code="FILE_TOO_LARGE", ..., http_status=413)
-
-# Magic bytes: không tin đuôi file hay header client khai báo
-if normalized_type == "application/pdf" and not file_bytes.startswith(b"%PDF-"):
-    raise DomainError(code="INVALID_FILE_SIGNATURE", ..., http_status=422)
-if normalized_type == "image/png" and not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-    raise DomainError(code="INVALID_FILE_SIGNATURE", ..., http_status=422)
-if normalized_type == "image/jpeg" and not file_bytes.startswith(b"\xff\xd8\xff"):
-    raise DomainError(code="INVALID_FILE_SIGNATURE", ..., http_status=422)</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>File giả mạo định dạng bị chặn với mã lỗi rõ ràng và **không dòng nào được ghi vào DB**. Đây là chốt rẻ nhất và nằm sớm nhất của toàn hệ thống.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 2 · Đọc chứng từ</span><h2>XML đi đường riêng có chữ ký; file thường đi theo provider đã cấu hình</h2><p>Định tuyến được quyết định bởi loại file đã kiểm ở chặng 1, không phải bởi cấu hình provider toàn cục.</p></div><span class="count">ai_extraction/service.py:363–406</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Tính SHA-256</b> của toàn bộ file và làm sạch tên file (bỏ đường dẫn người gửi kèm).</span></li><li><span><b>Bước 2 — Chọn bộ đọc.</b> XML luôn qua bộ đọc XML có verify chữ ký theo CA cấu hình, kể cả khi `AI_PROVIDER` đang là local; file khác qua provider thường. XML không dùng cache vì phải verify lại với cấu hình tin cậy hiện tại.</span></li><li><span><b>Bước 3 — Tra cache trước khi gọi provider.</b> File thường đã trích trước đó (cùng SHA + phiên bản prompt) được dùng lại ngay, kể cả khi lần này có `auto_submit`.</span></li><li><span><b>Bước 4 — Bọc lỗi provider.</b> Provider sập được biến thành kết quả lỗi để tầng dưới chuyển thành `MANUAL_ENTRY`, không bao giờ trả 500 ra ngoài.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">python · ai_extraction/service.py:363–406 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>safe_type = _validate_file_upload(...)
-safe_name = _sanitize_filename(filename)
-file_sha256 = hashlib.sha256(file_bytes).hexdigest()
-is_xml = safe_type in XML_CONTENT_TYPES
-extractor = self._xml_provider if is_xml else self._provider
-prompt_version = self._xml_provider.model_name if is_xml else self._prompt_version
-
-# XML được verify theo cấu hình tin cậy hiện tại trước mọi tái sử dụng;
-# file thường thì tra cache SHA-256 trước để không gọi lại provider.
-if self._repo is not None and not is_xml:
-    existing = self._repo.get_by_sha256(file_sha256, prompt_version)
-    if existing is not None:
-        ... return existing, math_preview, True  # deduplicated
-
-# Provider sập cũng không được làm API trả 500:
+<div class="phead"><span class="eyebrow">Học · 01</span><h1>Luồng nghiệp vụ</h1><p>Theo hóa đơn XML số 101 trong bài thử nhận mail. Đọc phần chữ để biết kế toán thấy gì; mở từng đoạn code nếu muốn xem ứng dụng làm điều đó ở đâu.</p></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 1 / 8</span><h2>Trong email có gì cần xử lý?</h2></div></div>
+<p>n8n nhận thư của nhà cung cấp rồi chuyển tệp đính kèm sang API. Tên file không đủ để nhận diện hóa đơn: hai thư cùng gửi <code>shared-invoice.xml</code> vẫn có thể chứa hai hóa đơn khác nhau. Với file 101, API kiểm tra kích thước, loại file và phần mở đầu của XML trước khi đọc nội dung. Qua bước này chỉ có nghĩa là file có dạng XML; chữ ký vẫn chưa được kiểm.</p>
+<details class="card"><summary>Xem code: service.py:99–104</summary><p>Nếu người gửi khai file là XML nhưng nội dung không mở đầu như XML, API trả 422 ngay tại đây.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/ai_extraction/service.py#L99-L104">Mở đoạn gốc ↗</a></div><pre><code>if normalized_type in XML_CONTENT_TYPES and not _looks_like_xml(file_bytes):
+    raise DomainError(
+        code=&quot;INVALID_FILE_SIGNATURE&quot;,
+        message=&quot;XML upload must begin with an XML element or declaration&quot;,
+        http_status=422,
+    )</code></pre></div></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 2 / 8</span><h2>Ai đọc số liệu trên hóa đơn 101?</h2></div></div>
+<p>API chuyển XML cho bộ đọc hóa đơn điện tử. Bộ đọc kiểm chữ ký người bán theo CA tin cậy, rồi lấy số hóa đơn, mã số thuế và tiền hàng từ phần XML đã ký. Kể cả khi máy đang bật provider AI, hóa đơn XML này không đi qua LLM.</p>
+<details class="card"><summary>Xem code: einvoice_xml.py:306–309</summary><p>Thứ tự hai dòng đầu rất quan trọng: chỉ phần đã xác minh (<code>body</code>) mới được dùng để lấy dữ liệu.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/ai_extraction/einvoice_xml.py#L306-L309">Mở đoạn gốc ↗</a></div><pre><code>    body, leaf = _verify_body(root, ca_bundle, self._allow_sha1)
+    payload = _map_invoice(body, buyer, leaf)
+except XmlInvoiceError as exc:
+    error = str(exc)</code></pre></div></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 3 / 8</span><h2>Tiền hàng và thuế có cộng đúng không?</h2></div></div>
+<p>Hóa đơn 101 ghi tiền hàng <b>3.350.000 đồng</b>, không chiết khấu, thuế 335.000 đồng. Tổng phải là <b>3.685.000 đồng</b>. Nếu XML có chữ ký hợp lệ nhưng ghi tổng 3.865.000 đồng thì vẫn lệch 180.000 đồng. API chuyển chứng từ sang <code>MANUAL_ENTRY</code> để kế toán kiểm lại, thay vì nộp số sai vào sổ.</p>
+<details class="card"><summary>Xem code: service.py:293–296</summary><p>API tính lại tiền trước. Nếu số trên XML không khớp, kết quả ghi rõ <code>XML_MATH_MISMATCH</code>.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/ai_extraction/service.py#L293-L296">Mở đoạn gốc ↗</a></div><pre><code>math_preview = self._math_validator.validate_invoice_math(payload=invoice_req, actor=actor)
+if raw.provider == XmlEInvoiceExtractor.provider_name and not math_preview.is_valid_math:
+    errors.extend(f&quot;XML_MATH_MISMATCH: {item}&quot; for item in math_preview.discrepancies)
+    return ExtractionStatus.MANUAL_ENTRY, MISREAD_CONFIDENCE, None, errors, math_preview</code></pre></div></details>
+<details class="card"><summary>Nếu nhà cung cấp chỉ gửi ảnh thì sao?</summary><p>OCR đọc chữ trên ảnh. Model có thể đọc nhầm số mà vẫn tự chấm 0,97. Khi tổng khai báo hoặc các dòng hàng cộng sai quá dung sai, API hạ điểm dùng để xét duyệt (<em>effective confidence</em>) về 0. Với ngưỡng mặc định 0,75, chứng từ phải được nhập lại. Đây là đường đọc ảnh, không phải cách hóa đơn XML số 101 được đọc.</p></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 4 / 8</span><h2>Khi nào kết quả đọc file trở thành hóa đơn trong sổ?</h2></div></div>
+<p><code>EXTRACTED</code> nghĩa là API đã đọc được dữ liệu. Workflow mail bật <code>auto_submit=true</code>, nên API dùng kết quả đó để nộp hóa đơn vào sổ AP (sổ phải trả nhà cung cấp). Với số 101, dữ liệu lấy từ XML không có số đơn đặt hàng (PO). API ghi <code>NO_PO</code> và để kế toán soát. Sau khi tạo hóa đơn, API lưu liên kết từ lần trích xuất sang hóa đơn vừa tạo.</p>
+<details class="card"><summary>Xem code: service.py:287–290</summary><p>Không có PO thì chưa thể xác nhận công ty đã đặt số hàng này. Đây là lý do chuyển sang hàng chờ dù tiền cộng đúng.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/finance_ap/service.py#L287-L290">Mở đoạn gốc ↗</a></div><pre><code>discrepancies = list(math_res.discrepancies)
+if payload.po_number is None:
+    match_status = &quot;NO_PO&quot;
+    discrepancies.append(&quot;Non-PO invoice requires Finance review&quot;)</code></pre></div></details>
+<details class="card"><summary>Xem code: repository.py:285–290</summary><p>Hai cột này nằm ở bảng trích xuất: một cột trỏ sang hóa đơn, cột kia ghi rằng dữ liệu đã được nộp vào sổ.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/ai_extraction/repository.py#L285-L290">Mở đoạn gốc ↗</a></div><pre><code>&quot;&quot;&quot;
+UPDATE ai_extractions
+SET linked_invoice_id = %s,
+    status = &#x27;SUBMITTED&#x27;,
+    updated_at = NOW()
+WHERE id = %s</code></pre></div></details>
+<p><b>Kết quả của số 101:</b> lần đọc file là <code>SUBMITTED</code>; hóa đơn trong sổ là <code>NEEDS_FINANCE_REVIEW</code>. File đã xử lý xong, nhưng kế toán chưa duyệt chi. Nếu không bật tự nộp, kết quả có thể dừng ở <code>EXTRACTED</code> mà chưa có hóa đơn liên kết.</p><details class="card"><summary>Ví dụ riêng: nếu có PO thì kiểm gì?</summary><p>API đối chiếu hóa đơn với đơn đặt hàng và phiếu nhận hàng (GRN). Nếu PO trị giá 10 triệu đồng đã được lập hóa đơn cho 8 triệu, hóa đơn mới 3 triệu sẽ đưa tổng lên 11 triệu. API báo vượt PO, dù riêng 3 triệu vẫn nhỏ hơn 10 triệu. Nó còn kiểm nhà cung cấp, loại tiền và lượng hàng đã nhận.</p></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 5 / 8</span><h2>Ai được duyệt hóa đơn?</h2></div></div>
+<p>Bài thử phục hồi mail dừng ở trạng thái chờ soát của số 101. Từ đây là tình huống minh họa: giả sử kế toán đã kiểm tra chứng từ và muốn duyệt. Portal lấy danh tính người dùng từ phiên đăng nhập. API đọc người tạo từ hóa đơn đã lưu; nếu hai người là một, yêu cầu duyệt bị từ chối (403). Quy tắc tách người tạo và người duyệt này gọi là SoD.</p>
+<details class="card"><summary>Xem code: upstream-headers.ts:41–46</summary><p>BFF là backend của portal. Nó điền danh tính từ phiên vào request gửi sang FastAPI.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/apps/portal-bff/src/proxy/upstream-headers.ts#L41-L46">Mở đoạn gốc ↗</a></div><pre><code>}
+// Identity comes only from the server-side session.
+headers[&quot;x-api-key&quot;] = portalApiKey;
+headers[&quot;x-actor-id&quot;] = actor.actorId;
+headers[&quot;x-actor-role&quot;] = actor.role;
+headers[&quot;x-request-id&quot;] = requestId;</code></pre></div></details>
+<details class="card"><summary>Xem code: repository.py:272–279</summary><p>Đây là phép kiểm trong đường duyệt hóa đơn đã ghi vào DB.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/finance_ap/repository.py#L272-L279">Mở đoạn gốc ↗</a></div><pre><code>if (
+    enforce_sod_actor_id is not None
+    and current.created_by.strip().lower() == enforce_sod_actor_id.strip().lower()
+):
+    raise ForbiddenActionError(
+        code=&quot;SOD_VIOLATION&quot;,
+        message=&quot;Segregation of Duties: creator cannot approve their own invoice&quot;,
+    )</code></pre></div></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 6 / 8</span><h2>Bấm Duyệt thì DB ghi những gì?</h2></div></div>
+<p>Một checker khác duyệt hóa đơn. Trong cùng một transaction, DB đổi hóa đơn thành <code>APPROVED</code>, ghi nhật ký ai duyệt và thêm việc gửi ERP vào bảng <code>erp_outbox</code>. Nếu một bước lỗi, cả ba thay đổi đều không được lưu. Lúc nút Duyệt báo thành công, ta biết việc gửi đã được ghi lại; ERP chưa nhất thiết đã nhận.</p>
+<details class="card"><summary>Xem code: repository.py:682–685</summary><p>API chỉ duyệt nếu phiên bản vẫn khớp với lúc người dùng mở hóa đơn. Nếu người khác đã sửa trước, API trả 409 và yêu cầu tải lại.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/finance_ap/repository.py#L682-L685">Mở đoạn gốc ↗</a></div><pre><code>WHERE id = %s
+  AND version = %s
+  AND status IN (&#x27;AUTO_VALIDATED&#x27;, &#x27;NEEDS_FINANCE_REVIEW&#x27;)
+RETURNING *</code></pre></div></details>
+<details class="card"><summary>Xem code: repository.py:718–721</summary><p>Mỗi việc gửi có một khóa riêng, để những lần xử lý lại vẫn nhận ra cùng một việc.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/finance_ap/repository.py#L718-L721">Mở đoạn gốc ↗</a></div><pre><code>INSERT INTO erp_outbox (
+    aggregate_type, aggregate_id, event_type, idempotency_key, payload
+) VALUES (&#x27;INVOICE&#x27;, %s, &#x27;INVOICE_APPROVED_FOR_ERP&#x27;, %s, %s)
+ON CONFLICT (idempotency_key) DO NOTHING</code></pre></div></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 7 / 8</span><h2>Ai gửi hóa đơn sang ERP?</h2></div></div>
+<p>Worker là tiến trình chạy nền. Nó khóa dòng outbox trong chốc lát để nhận việc, ghi hạn giữ việc 300 giây (<em>lease</em>) và nhả khóa khi transaction kết thúc. <b>Worker gọi ERP sau khi đã nhả khóa DB.</b> Nếu worker dừng, worker khác có thể nhận lại việc sau khi hết hạn. Số lần nhận việc giúp DB từ chối kết quả ghi muộn của worker cũ.</p>
+<details class="card"><summary>Xem code: service.py:77–82</summary><p>Nếu ERP đã ghi nhưng phản hồi bị mất, DB không thể tự biết kết quả. Khi gửi lại, worker dùng cùng idempotency key; phía ERP phải hỗ trợ khóa đó để tránh ghi hai lần.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/erp_integration/service.py#L77-L82">Mở đoạn gốc ↗</a></div><pre><code># Outbound ERP call happens strictly outside any open DB transaction.
 try:
-    raw = extractor.extract(file_bytes=file_bytes, content_type=safe_type, ...)
-except Exception as exc:
-    raw = ProviderRawResult(..., raw_json=None,
-        error=f"Extractor crashed unexpectedly: {type(exc).__name__}")</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Nếu provider chết giữa chừng, hóa đơn vẫn được ghi nhận là một lần trích xuất thất bại có lý do — kế toán nhìn thấy việc phải làm thay vì một lỗi hệ thống khó hiểu.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 3 · Kiểm số</span><h2>Không tin điểm model tự chấm — cộng lại mới tin</h2><p>Đây là chặng phân biệt hệ thống này với một demo “gửi file cho LLM rồi lưu kết quả”.</p></div><span class="count">ai_extraction/service.py:154–198</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Cộng lại tổng khai báo:</b> subtotal − chiết khấu + VAT có bằng tổng tiền? Sai quá một đơn vị tiền nhỏ nhất của loại tiền tệ là một lỗi kiểm tra.</span></li><li><span><b>Bước 2 — Cộng lại các dòng hàng</b> (mỗi dòng làm tròn theo đơn vị tiền của nó) và so với subtotal khai báo, dung sai một đơn vị cho mỗi dòng.</span></li><li><span><b>Bước 3 — Tính điểm hiệu dụng:</b> còn lỗi nào thì điểm bị ép xuống mức đọc-sai, thấp hơn mọi ngưỡng cấu hình hợp lệ. Điểm gốc của model vẫn được ghi vào ghi chú audit để truy vết.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">python · ai_extraction/service.py:161–190 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code># Phép kiểm 1: tổng khai báo tự cộng có khớp không? (dung sai 1 đơn vị tiền nhỏ nhất)
-expected_total = invoice.declared_subtotal - invoice.discount_amount + invoice.declared_vat
-if abs(expected_total - invoice.declared_total) &gt; quantum:
-    failures.append(f"{CHECK_DECLARED_TOTALS}: ...")
-
-# Phép kiểm 2: các dòng hàng cộng lại có bằng subtotal khai báo?
-line_tolerance = quantum * len(invoice.line_items)
-if abs(math.computed_subtotal - invoice.declared_subtotal) &gt; line_tolerance:
-    failures.append(f"{CHECK_LINE_ITEMS}: ...")
-
-
-def effective_confidence(model_confidence: Decimal, failures: list[str]) -&gt; Decimal:
-    """Model có thể đọc sai số mà vẫn tự chấm 0.95, nên bất kỳ phép kiểm
-    xác định nào thất bại đều ép điểm hiệu dụng xuống MISREAD_CONFIDENCE."""
-    return min(model_confidence, MISREAD_CONFIDENCE) if failures else model_confidence</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Ví dụ đã đo thật: chứng từ ghi “Thuế suất GTGT: 10%” khiến model trả `vat_rate = 10` thay vì `0.10`, schema chặn ở 0,30 và mọi ca có thuế bị từ chối an toàn. Sửa prompt ghi rõ phân số rồi toàn bộ ca qua — bài học nằm ở hợp đồng dữ liệu, không nằm ở việc nới ngưỡng.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 4 · Đối chiếu 3 chiều</span><h2>Đúng tiền chưa đủ — phải đúng nhà cung cấp, đúng đơn hàng, chưa vượt lượng đã nhận</h2><p>Phép so sánh dùng số **lũy kế**: đã xuất hóa đơn trước đó của PO cộng hóa đơn hiện tại.</p></div><span class="count">finance_ap/service.py:86–145</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Kiểm tư cách PO:</b> PO phải đang mở, đúng nhà cung cấp (MST sau chuẩn hóa) và đúng loại tiền tệ.</span></li><li><span><b>Bước 2 — Kiểm ngân sách PO:</b> tổng đã xuất trước đó + hóa đơn này không được vượt trị giá PO.</span></li><li><span><b>Bước 3 — Kiểm biên nhận hàng (GRN):</b> cả tiền và số lượng lũy kế không được vượt lượng đã nhận; chưa có GRN thì không có gì để đối chiếu.</span></li><li><span><b>Bước 4 — Chốt trạng thái khớp:</b> không lỗi nào thì `MATCHED`; có lỗi thì `MISMATCH` kèm từng dòng sai lệch đọc được bằng tiếng Việt nghiệp vụ, và hóa đơn vào hàng chờ soát.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">python · finance_ap/service.py:93–145 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>if po.status != "OPEN":
-    issues.append(f"PO {po.po_number} status is {po.status}, expected OPEN")
-if po.vendor_tax_code != payload.vendor_tax_code:
-    issues.append(
-        f"Vendor mismatch: PO belongs to {po.vendor_tax_code}, "
-        f"invoice has {payload.vendor_tax_code}"
-    )
-if po.currency != payload.currency.value:
-    issues.append(f"Currency mismatch: ...")
-
-cumulative_amount = po.already_billed_amount + taxable_amount
-if cumulative_amount &gt; po.ordered_subtotal:
-    issues.append(
-        f"Cumulative amount exceeds PO: previously_billed={po.already_billed_amount} + "
-        f"current={taxable_amount} = {cumulative_amount} &gt; PO={po.ordered_subtotal}"
-    )
-# … kiểm tra tương tự với số lượng đã nhận (GRN) ở đoạn tiếp theo …</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Khi nộp đồng thời nhiều hóa đơn cho cùng PO, dòng PO bị khóa trong transaction ghi nhận để request sau cộng trên số liệu của request trước đã commit — xem bước ghi sổ ở chặng 6.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 5 · Chờ duyệt & tách quyền</span><h2>Máy chỉ đề xuất; người duyệt phải khác người tạo</h2><p>Trạng thái `AUTO_VALIDATED` chỉ có nghĩa máy không thấy vấn đề, tài chính vẫn thuộc về Checker/Admin.</p></div><span class="count">portal-bff + finance_ap/service.py:224–239</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Danh tính từ phiên.</b> Trình duyệt chỉ gửi cookie phiên; BFF bỏ mọi header danh tính tự khai và tự gắn actor lấy từ phiên Redis.</span></li><li><span><b>Bước 2 — Kiểm SoD ở API.</b> Người tạo và người duyệt được so sánh không phân biệt hoa thường; trùng nhau là `403 SOD_VIOLATION` ở cả kiểm tra nhanh lẫn khi duyệt thật.</span></li><li><span><b>Bước 3 — Vai trò quyết định nút bấm và quyền gọi API:</b> Maker không gọi được endpoint duyệt, n8n mang danh tính `svc-n8n` cố định nên không bao giờ tự nâng quyền.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">typescript · apps/portal-bff/src/proxy/upstream-headers.ts:36–46</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code># BFF: danh tính chỉ lấy từ phiên phía server, header trình duyệt gửi bị bỏ
-for (const name of FORWARDED_REQUEST_HEADERS) {
-  const value = incoming[name];
-  if (value !== undefined) headers[name] = value;
-}
-headers["x-api-key"] = portalApiKey;
-headers["x-actor-id"] = actor.actorId;
-headers["x-actor-role"] = actor.role;
-headers["x-request-id"] = requestId;</code></pre></div><div class="code"><div class="code-h"><span class="eyebrow">python · finance_ap/service.py:224–239</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>def check_approval_sod(self, payload, actor):
-    """Kiểm SoD không trạng thái (phiên bản DB-backed dùng ở approve)."""
-    if payload.created_by.strip().lower() == actor.actor_id.strip().lower():
-        raise ForbiddenActionError(
-            code="SOD_VIOLATION",
-            message="Segregation of Duties: creator cannot approve their own invoice",
-        )
-    return ApprovalCheckResponse(..., approved_by=actor.actor_id, status="APPROVED")</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Kiểm chứng đã chạy: gửi kèm header giả mạo `X-Actor-Role: ADMIN` qua portal vẫn tạo hóa đơn dưới danh tính phiên thật; checker tự duyệt bị chặn 403, checker thứ hai duyệt thành công.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 6 · Duyệt nguyên tử + ghi outbox</span><h2>Một quyết định duyệt = ba thay đổi cùng được-commit hoặc cùng không xảy ra</h2><p>Đây là đoạn code quan trọng nhất của hệ thống về tính toàn vẹn dữ liệu.</p></div><span class="count">finance_ap/repository.py:653–729</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Đọc lại hóa đơn trong transaction:</b> sai phiên bản kỳ vọng (`expected_version`) hoặc sai trạng thái là dừng trước khi ghi bất cứ thứ gì.</span></li><li><span><b>Bước 2 — Cập nhật có điều kiện:</b> `UPDATE … WHERE version = ? AND status IN (chờ duyệt)`; nếu không chạm dòng nào nghĩa là có người khác vừa sửa — trả 409 để tải lại.</span></li><li><span><b>Bước 3 — Ghi audit rồi chèn outbox</b> với khóa idempotency suy ra từ chính hóa đơn (`erp-post-invoice-{id}`), nằm trong cùng transaction.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">python · finance_ap/repository.py:665–728 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>with self._db.transaction() as conn:
-    # Đọc lại hóa đơn: còn ở trạng thái duyệt được? đúng phiên bản không?
-    # người duyệt có phải người tạo không? (ném lỗi kèm mã HTTP phù hợp)
-    current = _load_modifiable_invoice(conn, invoice_id=invoice_id,
-        expected_version=expected_version, action_verb="approved",
-        enforce_sod_actor_id=actor_id)
-
-    updated_row = conn.execute("""
-        UPDATE invoices
-        SET status = 'APPROVED', approved_by = %s, approved_at = NOW(),
-            version = version + 1, updated_at = NOW()
-        WHERE id = %s AND version = %s
-          AND status IN ('AUTO_VALIDATED', 'NEEDS_FINANCE_REVIEW')
-        RETURNING *""", (actor_id, invoice_id, expected_version)).fetchone()
-    if updated_row is None:
-        raise ConflictError(code="INVOICE_VERSION_CONFLICT", ...)
-
-    _append_approval_log(conn, invoice_id=updated.id, action="APPROVED", ...)
-    conn.execute("""
-        INSERT INTO erp_outbox (aggregate_type, aggregate_id, event_type,
-                                idempotency_key, payload)
-        VALUES ('INVOICE', %s, 'INVOICE_APPROVED_FOR_ERP', %s, %s)
-        ON CONFLICT (idempotency_key) DO NOTHING""",
-        (updated.id, f"erp-post-invoice-{updated.id}", Jsonb(outbox_payload)))</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Từ chối hóa đơn dùng cùng khung transaction và kiểm phiên bản nhưng không tạo outbox; người tạo được tự rút hóa đơn của mình vì từ chối không chuyển tiền đi đâu.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 7 · Worker gửi ERP có lease và fencing</span><h2>Gọi ERP nằm ngoài transaction; DB chỉ chốt kết quả sau khi biết kết quả</h2><p>Outbox tách quyết định nghiệp vụ khỏi việc gọi hệ thống ngoài không kiểm soát được thời gian.</p></div><span class="count">erp_integration/repository.py:116–165</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Nhận việc có lease:</b> chọn các dòng đủ hạn (PENDING, FAILED đến lượt, PROCESSING hết lease), tăng số lần thử và đặt hạn giữ việc 300 giây; khóa dòng bằng `FOR UPDATE SKIP LOCKED` để nhiều worker không giẫm nhau.</span></li><li><span><b>Bước 2 — Gọi ERP ngoài transaction</b> với `Idempotency-Key` ổn định của dòng outbox.</span></li><li><span><b>Bước 3 — Chốt kết quả có fencing:</b> chỉ worker đang giữ đúng số lần thử mới được ghi `SENT`; worker cũ hết lease bị từ chối âm thầm. Hết lần thử ở lần cuối thì chuyển `FAILED` kèm ghi chú kết quả chưa rõ — phải kiểm ERP trước khi gửi lại.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">sql · erp_integration/repository.py:139–165 (trích nguyên văn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>expire_final_attempt_sql = """
-    UPDATE erp_outbox SET status = 'FAILED', last_error = %s
-    WHERE status = 'PROCESSING' AND attempts &gt;= %s AND next_retry_at &lt;= NOW()"""
-sql = """
-    WITH claimed AS (
-        SELECT id FROM erp_outbox
-        WHERE status IN ('PENDING', 'FAILED', 'PROCESSING')
-          AND attempts &lt; %s AND next_retry_at &lt;= NOW()
-        ORDER BY next_retry_at ASC, id ASC
-        FOR UPDATE SKIP LOCKED
-        LIMIT %s
-    )
-    UPDATE erp_outbox AS eo
-    SET status = 'PROCESSING', attempts = eo.attempts + 1,
-        next_retry_at = NOW() + (%s * INTERVAL '1 second')
-    FROM claimed WHERE eo.id = claimed.id
-    RETURNING eo.*"""</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Mô phỏng ERP tất định trong lab cho phép diễn tập packet-loss/thất bại lặp lại, nhưng chưa chứng minh ERP thật tôn trọng idempotency key — đó là điều kiện nghiệm thu riêng khi nối ERP thật.</span></p>
-  </div>
-
-  <div class="blk">
-    <div class="blk-h"><div><span class="eyebrow">Chặng 8 · Đối soát</span><h2>Mở endpoint này mỗi sáng để biết sổ và ERP có còn khớp không</h2><p>`in_sync` là một phép tính DB, không phải cảm giác chủ quan của người vận hành.</p></div><span class="count">erp_integration/repository.py:446–496</span></div>
-    <ol class="steps"><li><span><b>Bước 1 — Đếm hai phía:</b> hóa đơn đã duyệt/đã gửi ERP so với outbox theo từng trạng thái.</span></li><li><span><b>Bước 2 — Tìm hóa đơn mồ côi</b> theo đúng ba định nghĩa trong SQL: đã duyệt mà thiếu outbox, outbox đã gửi mà hóa đơn chưa chốt, outbox hết lease không ai giữ.</span></li><li><span><b>Bước 3 — Kết luận đồng bộ:</b> chỉ khi `FAILED = 0` và danh sách mồ côi rỗng. Dòng `PENDING` đang chờ xử lý không làm mất đồng bộ.</span></li></ol>
-    <div class="code"><div class="code-h"><span class="eyebrow">sql · erp_integration/repository.py:446–496 (rút gọn)</span><button class="btn sm ghost" type="button" data-copy>Sao chép</button></div><pre><code>orphan_rows = conn.execute("""
-    SELECT i.id FROM invoices i WHERE i.status = 'APPROVED' AND (
-          NOT EXISTS (SELECT 1 FROM erp_outbox eo
-                      WHERE eo.aggregate_type = 'INVOICE' AND eo.aggregate_id = i.id)
-       OR EXISTS (SELECT 1 FROM erp_outbox eo
-                  WHERE eo.aggregate_id = i.id AND eo.status = 'SENT')
-       -- PROCESSING hết lease: không còn worker nào đang giữ dòng này
-       OR EXISTS (SELECT 1 FROM erp_outbox eo
-                  WHERE eo.aggregate_id = i.id AND eo.status = 'PROCESSING'
-                    AND eo.next_retry_at &lt;= NOW()))""").fetchall()
-# ...
-in_sync=(outbox_failed == 0 and len(orphaned_ids) == 0)</code></pre></div>
-    <p class="note"><b>Nếu sai thì sao</b><span>Sau một lần restore, bước đối soát này chạy trên bản khôi phục trước khi bật lại worker: một dòng `PENDING` có thể tương ứng với chứng từ ERP đã nhận ở bản mới hơn — phải kiểm phía ERP theo idempotency key, không gửi lại mù.</span></p>
-  </div>
+    post_result = self._erp_client.post_invoice(
+        idempotency_key=row.idempotency_key,
+        payload=outbound_payload,
+    )</code></pre></div></details></div>
+<div class="blk"><div class="blk-h"><div><span class="eyebrow">Chặng 8 / 8</span><h2>Cuối ngày, kế toán biết được điều gì?</h2></div></div>
+<p>Màn hình đối soát so các hóa đơn với outbox <b>trong PostgreSQL</b>. Một việc đang chờ gửi (<code>PENDING</code>) là bình thường. Một hóa đơn đã duyệt mà thiếu việc gửi, một việc đã gửi nhưng hóa đơn vẫn ở trạng thái đã duyệt, hoặc một việc đang xử lý mà hết lease đều cần kiểm tra. <code>in_sync=true</code> cho biết sổ và outbox không có các lệch trạng thái được kiểm; nó không xác nhận ERP thật đã hạch toán. Project mặc định dùng ERP mô phỏng.</p>
+<details class="card"><summary>Xem code: repository.py:492–496</summary><p>Đọc điều kiện cuối: không có việc gửi lỗi và danh sách hóa đơn mồ côi phải rỗng. Sau khi restore DB, vẫn cần đối chiếu mã chứng từ với ERP trước khi cho gửi lại.</p><div class="code"><div class="code-h"><a href="https://github.com/TriSBie/ap-invoice-ai-platform/blob/974f3bf30605b98482068f55a7aba5e597e42c70/src/finance_ai_lab/modules/erp_integration/repository.py#L492-L496">Mở đoạn gốc ↗</a></div><pre><code>    outbox_sent=outbox_sent,
+    outbox_failed=outbox_failed,
+    orphaned_approved_invoice_ids=orphaned_ids,
+    in_sync=(outbox_failed == 0 and len(orphaned_ids) == 0),
+)</code></pre></div></details></div>
 </section>
 
 <section class="panel" id="so-do" role="tabpanel" hidden>
@@ -1113,7 +974,7 @@ flowchart TB
         <tr><td data-l="Bản"><b>008</b></td><td data-l="Thêm gì">Trigger chặn sửa/xóa nhật ký duyệt</td><td data-l="Vì sao">Audit không bị sửa ngược sau khi duyệt</td></tr>
         <tr><td data-l="Bản"><b>009</b></td><td data-l="Thêm gì">Bỏ số 0 đầu của số hóa đơn</td><td data-l="Vì sao"><code>00000123</code> và <code>123</code> là cùng một hóa đơn</td></tr>
         <tr><td data-l="Bản"><b>010</b></td><td data-l="Thêm gì">Hành động audit cho lần gửi lại ERP thủ công</td><td data-l="Vì sao">Việc can thiệp tay cũng nằm trong nhật ký</td></tr>
-        <tr><td data-l="Bản"><b>011</b></td><td data-l="Thêm gì">Chi phí chưa biết lưu dạng trống thay vì 0</td><td data-l="Vì sao">Không báo cáo “miễn phí” cho một lượt gọi thực ra tốn quota</td></tr>
+        <tr><td data-l="Bản"><b>011</b></td><td data-l="Thêm gì">Chi phí chưa biết lưu dạng trống thay vì 0</td><td data-l="Vì sao">Không báo cáo “miễn phí” khi chưa biết chi phí của lượt gọi</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -1126,7 +987,7 @@ flowchart TB
     <div class="box quiz" id="quiz"></div>
     <div class="cards">
       <details class="card"><summary><span class="q">Flashcard: Vì sao không gửi ERP ngay trong transaction duyệt?</span><span class="tag"><span class="pill g3">Outbox</span></span></summary><div class="ans"><p>Vì gọi hệ thống ngoài là việc không kiểm soát được thời gian và kết quả chung với DB. Ghi “ý định gửi” vào outbox cùng transaction, để worker gửi sau và thử lại an toàn bằng idempotency key.</p><p class="w">Nhớ: DB không rollback được một chứng từ ERP đã ghi.</p></div></details>
-      <details class="card"><summary><span class="q">Flashcard: /health 200 mà /ready 503 nghĩa là gì?</span><span class="tag"><span class="pill g2">Vận hành</span></span></summary><div class="ans"><p>Tiến trình còn sống nhưng chưa phục vụ được lưu lượng vì DB không trả lời. Liveness dùng /health, readiness dùng /ready.</p><p class="w">Nhớ: healthy trong Docker không đồng nghĩa sẵn sàng ghi sổ.</p></div></details>
+      <details class="card"><summary><span class="q">Flashcard: /health 200 mà /ready 503 nghĩa là gì?</span><span class="tag"><span class="pill g2">Vận hành</span></span></summary><div class="ans"><p>Tiến trình còn sống nhưng chưa phục vụ được lưu lượng vì DB không trả lời. Liveness dùng /health, readiness dùng /ready.</p><p class="w">Nếu trang báo 503, kiểm tra kết nối DB trước khi khởi động lại API.</p></div></details>
       <details class="card"><summary><span class="q">Flashcard: Mail đã đọc rồi mà API lỗi thì khôi phục bằng gì?</span><span class="tag"><span class="pill warn">Email</span></span></summary><div class="ans"><p>Retry lại execution đã lỗi của n8n từ binary đã giữ. Đánh dấu thư là chưa đọc không hiệu quả vì trigger theo dõi UID cuối đã xử lý.</p><p class="w">Nhớ: chỉ tính là phục hồi khi lấy lại được tệp hệ thống đã nhận.</p></div></details>
       <details class="card"><summary><span class="q">Flashcard: Lease và fencing trong worker là gì?</span><span class="tag"><span class="pill high">ERP</span></span></summary><div class="ans"><p>Worker nhận việc kèm hạn 300 giây. Nếu quá hạn mà chưa chốt, worker khác được nhận lại; số lần thử đóng vai trò fencing token để worker cũ không ghi đè kết quả của người mới.</p><p class="w">Nhớ: timeout ở ERP nghĩa là chưa biết kết quả, không nghĩa là thất bại.</p></div></details>
     </div>
@@ -1365,7 +1226,7 @@ const QZ = [
     "o": [
       "Gửi lại ngay với nội dung mới",
       "Xóa dòng outbox rồi tạo lại",
-      "Giữ trạng thái chưa rõ, đối chiếu ERP theo idempotency key rồi mới quyết định gửi lại (k)",
+      "Giữ trạng thái chưa rõ, đối chiếu ERP theo idempotency key rồi mới quyết định gửi lại",
       "Tự tăng tổng tiền để bù"
     ],
     "k": 2,
