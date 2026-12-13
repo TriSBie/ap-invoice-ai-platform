@@ -158,6 +158,7 @@ finance-ai-lab/
 │   ├── architecture/           # System Context & Trust Boundaries
 │   ├── study/                  # Bài học theo module + nhật ký thay đổi
 │   ├── project-flow.md         # Toàn bộ luồng nghiệp vụ đầu-cuối + lộ trình ôn tập theo project
+│   ├── manual-az.md            # Chạy project từ đầu đến cuối bằng tay (0 → web chạy được)
 │   ├── backlog-report.md       # Backlog, review free-tier & nhật ký triển khai K0–K2
 │   └── lab-notes.html          # Tài liệu ôn tập tương tác
 ├── evals/
