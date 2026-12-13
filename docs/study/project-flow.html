@@ -1178,6 +1178,32 @@ flowchart TB
     </table></div>
     <p class="note ok"><b>Cách đọc trung thực</b><span>“Giả lập” trong bảng trên có nghĩa là dữ liệu do bộ sinh tạo ra để kiểm chứng có kiểm soát. Kết quả tốt trên dữ liệu giả lập là điều kiện cần để thử trên chứng từ thật, không phải bảo đảm độ chính xác ngoài đời.</span></p>
   </div>
+  <div class="blk">
+    <div class="blk-h"><div><span class="eyebrow">Endpoints</span><h2>Địa chỉ API theo từng module</h2><p>Quyền tối thiểu để gọi thành công; chi tiết từng endpoint xem Swagger tại <code>/docs</code>.</p></div></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Module</th><th>Endpoint chính</th><th>Quyền tối thiểu</th><th>Nguồn</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Module"><b>Finance AP</b><span class="sub">/api/v1/finance-ap</span></td><td data-l="Endpoint chính"><code>POST /invoices/validate</code> (không ghi sổ), <code>POST /invoices</code> (cần <code>Idempotency-Key</code>), <code>GET /invoices[/&#123;id&#125;]</code>, <code>POST /invoices/&#123;id&#125;/approve|reject</code> (mang <code>expected_version</code>), <code>POST /invoices/approval-check</code></td><td data-l="Quyền tối thiểu">Duyệt/từ chối: CHECKER hoặc ADMIN và khác người tạo</td><td class="src" data-l="Nguồn">finance_ap/router.py:70–191</td></tr>
+        <tr><td data-l="Module"><b>AI Extraction</b><span class="sub">/api/v1/ai-extraction</span></td><td data-l="Endpoint chính"><code>POST /invoices?auto_submit=true</code> (multipart), <code>GET /extractions[/&#123;id&#125;]</code>, <code>GET /metrics</code></td><td data-l="Quyền tối thiểu">Metrics: CHECKER hoặc ADMIN</td><td class="src" data-l="Nguồn">ai_extraction/router.py:117–195</td></tr>
+        <tr><td data-l="Module"><b>ERP Integration</b><span class="sub">/api/v1/erp-integration</span></td><td data-l="Endpoint chính"><code>GET /outbox</code>, <code>POST /outbox/dispatch</code>, <code>POST /outbox/&#123;id&#125;/retry</code>, <code>GET /reconciliation</code></td><td data-l="Quyền tối thiểu">Retry thủ công: ADMIN; xem đối soát: CHECKER/ADMIN</td><td class="src" data-l="Nguồn">erp_integration/router.py:55–108</td></tr>
+        <tr><td data-l="Module"><b>Portal BFF</b><span class="sub">cổng 3000</span></td><td data-l="Endpoint chính"><code>POST /auth/login</code>, <code>GET /auth/me</code>, <code>POST /auth/logout</code>, proxy <code>/api/v1/*</code>, <code>GET /health</code></td><td data-l="Quyền tối thiểu">Phiên Redis + header <code>X-Portal-CSRF: 1</code> cho request đổi dữ liệu</td><td class="src" data-l="Nguồn">apps/portal-bff/src/auth/auth.controller.ts</td></tr>
+        <tr><td data-l="Module"><b>Hệ thống</b></td><td data-l="Endpoint chính"><code>GET /health</code> (liveness), <code>GET /ready</code> (DB), <code>GET /docs</code>, <code>GET /openapi.json</code></td><td data-l="Quyền tối thiểu">Không cần key</td><td class="src" data-l="Nguồn">main.py:66–94</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="blk">
+    <div class="blk-h"><div><span class="eyebrow">Cấu hình</span><h2>Biến môi trường hay dùng</h2><p>Giá trị đặt trong <code>.env</code> ở máy dev (đã gitignore); trong kind, script tạo Secret từ file đó mà không in giá trị.</p></div></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Nhóm</th><th>Biến</th><th>Ý nghĩa ngắn</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Nhóm"><b>Định danh</b></td><td data-l="Biến"><code>N8N_API_KEY</code>, <code>PORTAL_API_KEY</code>, <code>SESSION_SECRET</code></td><td data-l="Ý nghĩa">Mỗi key ≥ 32 ký tự, hai key đầu phải khác nhau; thiếu thì ứng dụng dừng ngay khi khởi động</td></tr>
+        <tr><td data-l="Nhóm"><b>Cơ sở dữ liệu</b></td><td data-l="Biến"><code>DATABASE_URL</code>, <code>DB_POOL_MIN/MAX_SIZE</code>, timeout khóa/câu lệnh</td><td data-l="Ý nghĩa">Kết nối PostgreSQL; thiếu DB thì endpoint ghi dữ liệu trả 503 thay vì tự dùng file khác</td></tr>
+        <tr><td data-l="Nhóm"><b>AI/OCR</b></td><td data-l="Biến"><code>AI_PROVIDER</code>, <code>AI_MODEL_NAME</code>, <code>OCR_DPI</code>, <code>AI_MIN_CONFIDENCE</code></td><td data-l="Ý nghĩa">Mặc định <code>local</code> ($0). Provider ngoài local phải &gt; 0 ở ngưỡng confidence và có khóa/endpoint cấu hình sẵn</td></tr>
+        <tr><td data-l="Nhóm"><b>XML</b></td><td data-l="Biến"><code>COMPANY_TAX_CODE</code>, <code>EINVOICE_TRUSTED_CA_PEM</code>, <code>EINVOICE_ALLOW_SHA1</code></td><td data-l="Ý nghĩa">Thiếu MST bên mua hoặc CA tin cậy thì XML rơi vào nhập tay (fail-closed)</td></tr>
+        <tr><td data-l="Nhóm"><b>ERP</b></td><td data-l="Biến"><code>ERP_OUTBOX_MAX_ATTEMPTS</code></td><td data-l="Ý nghĩa">Trần lần thử gửi ERP (1–50, mặc định 5); hết lượt thì đối soát báo động để người xử lý</td></tr>
+      </tbody>
+    </table></div>
+  </div>
 </section>
 
 <section class="panel" id="lenh" role="tabpanel" hidden>
@@ -1206,7 +1232,9 @@ python scripts/send_test_emails.py
 
 # Các harness cô lập (tự dọn tài nguyên của chính lần chạy):
 python tests/e2e/mail_recovery/run_mail_recovery.py   # mail recovery E2E
-python tests/e2e/mail_recovery/restore_drill.py       # backup/restore drill</code></pre></div>
+python tests/e2e/mail_recovery/restore_drill.py       # backup/restore drill
+kubectl port-forward svc/finance-ai-lab-api 8000:8000 -n finance-ai-lab   # API trong kind
+kind delete cluster --name finance-ai-lab                               # phá cluster local khi xong</code></pre></div>
     <div class="sec trap"><h4>Bẫy hay gặp</h4><ul><li>Compose chạy image cũ nếu quên <code>--build</code>: cổng 8000 có thể thiếu route mới như <code>/ready</code> dù thư mục chứa code mới. Đối chiếu bằng cách gọi thẳng endpoint, không chỉ nhìn trạng thái healthy.</li><li>Trong kind, Job có thể bị dọn ngay khi hoàn tất: chờ theo phase của pod của Job thay vì chờ đối tượng Job.</li></ul></div>
   </div>
 </section>
