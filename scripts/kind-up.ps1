@@ -191,7 +191,7 @@ try {
     Write-Host "==> Applying stack in dependency order (DB -> migration Job -> workloads)"
     # Kubernetes has no depends_on: bring Postgres/Redis up and wait before
     # the migration Job starts, otherwise the Job races DB startup and fails.
-    Invoke-Native kubectl @("apply", "-f", "deploy/k8s/base/postgres.yaml", "-f", "deploy/k8s/base/redis.yaml", "-n", $Namespace)
+    Invoke-Native kubectl @("apply", "-f", "deploy/k8s/base/configmap.yaml", "-f", "deploy/k8s/base/postgres.yaml", "-f", "deploy/k8s/base/redis.yaml", "-n", $Namespace)
     Invoke-Native kubectl @("rollout", "status", "statefulset/finance-ai-lab-postgres", "-n", $Namespace, "--timeout=300s")
     Invoke-Native kubectl @("rollout", "status", "deployment/finance-ai-lab-redis", "-n", $Namespace, "--timeout=300s")
     kubectl delete job finance-ai-lab-migrate -n $Namespace --ignore-not-found | Out-Null

@@ -16,6 +16,7 @@ Run from the repo root:
 
 import json
 import secrets
+import shlex
 import subprocess
 import sys
 import time
@@ -43,7 +44,7 @@ UNION ALL SELECT 'approved_no_outbox', count(*), ''
                     WHERE o.aggregate_type='INVOICE' AND o.aggregate_id=i.id)
 UNION ALL SELECT 'sent_not_posted', count(*), ''
   FROM erp_outbox o JOIN invoices i ON i.id=o.aggregate_id
-  WHERE o.status='SENT' AND i.status<>'POSTED_TO_ERP';
+  WHERE o.status='SENT' AND i.status<>'POSTED_TO_ERP' ORDER BY 1;
 """
 
 
@@ -75,6 +76,60 @@ def psql(container: str, user: str, db: str, sql: str) -> str:
     ).strip()
 
 
+def capture_dump(
+    container: str, user: str, db: str, target: Path, *, test_write: bool = False
+) -> str:
+    """Hold the exporter transaction open until pg_dump imports its snapshot."""
+    if test_write and not db.endswith("_test"):
+        raise ValueError("concurrent-write probe requires a disposable *_test database")
+    name = f"/tmp/drill-{secrets.token_hex(16)}.dump"  # noqa: S108 - random container-local path
+    args = shlex.join(["-U", user, "-d", db])
+    # A second connection commits after export but before dump, only in the regression.
+    probe_sql = "INSERT INTO schema_migrations(version) VALUES ('probe')"
+    writer = f"\\! psql {args} -c {shlex.quote(probe_sql)} >/dev/null" if test_write else ""
+    commands = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT pg_export_snapshot() AS snap \\gset
+\\setenv DRILL_SNAP :snap
+{COMPARE_SQL}
+{writer}
+\\! pg_dump {args} --snapshot="$DRILL_SNAP" -Fc -f {name}.partial && mv {name}.partial {name}
+COMMIT;
+"""
+    try:
+        # Keep LF intact: Windows text-mode stdin appends CR to psql's shell lines.
+        proc = subprocess.run(  # noqa: S603 - fixed docker exec, generated snapshot script
+            [  # noqa: S607 - docker CLI on harness PATH
+                "docker",
+                "exec",
+                "-i",
+                container,
+                "psql",
+                "-XqAt",
+                "-F",
+                "|",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                user,
+                "-d",
+                db,
+            ],
+            input=commands.encode(),
+            capture_output=True,
+            timeout=300,
+            check=True,
+        )
+        snapshot = proc.stdout.decode().strip()
+        # Only a completed dump was renamed; cp fails closed on shell-command failure.
+        try:
+            run_cmd(["docker", "cp", f"{container}:{name}", str(target)])
+        except RuntimeError as exc:
+            raise RuntimeError(f"dump incomplete: {snapshot[-1000:]}") from exc
+        return snapshot
+    finally:
+        run_cmd(["docker", "exec", container, "rm", "-f", name, name + ".partial"])
+
+
 def main() -> int:
     started = datetime.now(UTC)
     run_id = started.strftime("%Y%m%dT%H%M%SZ")
@@ -86,30 +141,11 @@ def main() -> int:
 
     try:
         print("[1/6] snapshot counts from source DB")
-        source_snapshot = psql(DEV_PG_CONTAINER, "finance_app", DEV_DB, COMPARE_SQL)
+        dump_host = run_dir / "backup.dump"
+        source_snapshot = capture_dump(DEV_PG_CONTAINER, "finance_app", DEV_DB, dump_host)
         report["source_snapshot"] = source_snapshot
 
         print("[2/6] pg_dump (inside dev pg container, read-only snapshot)")
-        run_cmd(
-            [
-                "docker",
-                "exec",
-                DEV_PG_CONTAINER,
-                "sh",
-                "-c",
-                f"pg_dump -U finance_app -d {DEV_DB} -Fc > /tmp/mailrec-backup.dump",
-            ],
-            timeout=300,
-        )
-        dump_host = run_dir / "backup.dump"
-        run_cmd(
-            ["docker", "cp", f"{DEV_PG_CONTAINER}:/tmp/mailrec-backup.dump", str(dump_host)],
-            timeout=120,
-        )
-        run_cmd(
-            ["docker", "exec", DEV_PG_CONTAINER, "rm", "-f", "/tmp/mailrec-backup.dump"],  # noqa: S108 - path inside the dev pg container
-            timeout=60,
-        )
         dump_bytes = dump_host.stat().st_size
         print(f"      dump size: {dump_bytes} bytes")
 
