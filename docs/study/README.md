@@ -2,7 +2,7 @@
 
 Bộ tài liệu này tách những gì đã làm trong `finance-ai-lab` thành từng module để học dần. Mỗi lần code của một module thay đổi, chỉ cần đọc lại file của module đó và dòng mới nhất trong mục *Nhật ký thay đổi*, thay vì chờ mọi thứ xong rồi đọc một file tổng hợp.
 
-`docs/lab-notes.html` vẫn giữ vai trò sổ tổng: lịch sử theo ngày, bảng lỗi F/I/H/N, flashcard. Các file ở đây là bài học: giải thích cơ chế, chỉ đường đọc code, có bài thực hành và câu hỏi tự kiểm.
+`docs/lab-notes.html` vẫn giữ vai trò sổ tổng: lịch sử theo ngày, bảng lỗi F/I/H/N, flashcard. Các file ở đây là bài học: giải thích cơ chế, chỉ đường đọc code, có bài thực hành và câu hỏi tự kiểm. Trước khi học từng module, đọc bản đồ tổng [../project-flow.md](../project-flow.md) để biết các module nối với nhau thế nào.
 
 ## Bức tranh chung trong một phút
 
@@ -29,7 +29,7 @@ Cách đọc sơ đồ: mỗi ô là một module trong `src/finance_ai_lab/`. D
 | 3 | [02-finance-ap.md](02-finance-ap.md) | Đối chiếu 3 chiều lũy kế, khóa PO khi nộp đồng thời, chống trùng hóa đơn VN, SoD và optimistic lock |
 | 4 | [03-ai-extraction.md](03-ai-extraction.md) | Coi output LLM là dữ liệu không tin cậy, cache theo SHA-256, vì sao không tin điểm confidence LLM tự chấm |
 | 5 | [04-erp-integration.md](04-erp-integration.md) | Outbox pattern, lease và fencing, xử lý timeout khi không biết ERP đã ghi chưa, đối soát `in_sync` |
-| 6 | [06-n8n-hitl.md](06-n8n-hitl.md) | n8n chỉ điều phối còn luật nghiệp vụ nằm ở API, các nhánh cảnh báo, màn hình duyệt `/hitl` |
+| 6 | [06-n8n-hitl.md](06-n8n-hitl.md) | n8n chỉ điều phối còn luật nghiệp vụ nằm ở API, các nhánh cảnh báo, portal React qua BFF (thay `/hitl` cũ) |
 | 7 | [07-tests-quality.md](07-tests-quality.md) | Viết test bắt lỗi trước, mutation check, DB test riêng, bốn cổng chất lượng |
 
 Học `core` và `database` trước vì ba module nghiệp vụ đều dựa vào hai phần này. Nếu chỉ có ít thời gian trước buổi phỏng vấn, ưu tiên `finance_ap` và `erp_integration`: đây là hai chỗ có nhiều câu chuyện lỗi về tiền và dữ liệu nhất.
@@ -62,4 +62,4 @@ Muốn AI cập nhật giúp, dùng câu như: "cập nhật `docs/study/02-fina
 
 ## Trạng thái nguồn
 
-Nội dung bám code ở commit `17b190b` (ngày 2026-12-11) trên nhánh `main`. Khi code và tài liệu khác nhau, code là nguồn đúng. Auth bằng session cookie (ADR-002) mới là đề xuất, chưa có trong code.
+Nội dung bám code đến đợt 2026-12-12 trên `main` (portal qua BFF theo ADR-003 đã merge; PRD-002 và hạ tầng K0–K2 đã triển khai — xem nhật ký cuối mỗi file và `docs/project-flow.md`). Khi code và tài liệu khác nhau, code là nguồn đúng.
