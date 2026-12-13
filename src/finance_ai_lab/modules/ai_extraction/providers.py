@@ -148,6 +148,18 @@ class ProviderRawResult:
     estimated_cost_usd: Decimal | None
     latency_ms: int
     error: str | None = None
+    # Structured form of an upstream HTTP failure (e.g. 429/503). ``status_code``
+    # is kept as a synced alias so callers can read either name; both stay None
+    # for non-HTTP failures (timeout, connection error, malformed output, ...).
+    error_status_code: int | None = None
+    status_code: int | None = None
+
+    def __post_init__(self) -> None:
+        resolved = (
+            self.error_status_code if self.error_status_code is not None else self.status_code
+        )
+        object.__setattr__(self, "error_status_code", resolved)
+        object.__setattr__(self, "status_code", resolved)
 
 
 class InvoiceExtractorProvider(Protocol):
@@ -385,6 +397,20 @@ class GeminiVisionInvoiceExtractor:
                 estimated_cost_usd=Decimal("0.000000"),
                 latency_ms=latency_ms,
                 error=f"Gemini request timed out after {self._timeout_seconds}s",
+            )
+        except httpx.HTTPStatusError as exc:
+            latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+            return ProviderRawResult(
+                provider=self.provider_name,
+                model_name=self._model_name,
+                raw_json=None,
+                raw_text=None,
+                input_tokens=0,
+                output_tokens=0,
+                estimated_cost_usd=Decimal("0.000000"),
+                latency_ms=latency_ms,
+                error=f"Gemini API failure: {type(exc).__name__}",
+                error_status_code=exc.response.status_code,
             )
         except (httpx.HTTPError, ValueError) as exc:
             latency_ms = max(1, int((time.perf_counter() - started) * 1000))
@@ -693,6 +719,20 @@ class OpenAICompatibleInvoiceExtractor:
                 estimated_cost_usd=Decimal("0.000000"),
                 latency_ms=latency_ms,
                 error=f"OpenAI-compatible gateway timed out after {self._timeout_seconds}s",
+            )
+        except httpx.HTTPStatusError as exc:
+            latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+            return ProviderRawResult(
+                provider=self.provider_name,
+                model_name=self._model_name,
+                raw_json=None,
+                raw_text=None,
+                input_tokens=0,
+                output_tokens=0,
+                estimated_cost_usd=Decimal("0.000000"),
+                latency_ms=latency_ms,
+                error=f"OpenAI-compatible gateway failure: {type(exc).__name__}",
+                error_status_code=exc.response.status_code,
             )
         except (httpx.HTTPError, ValueError) as exc:
             latency_ms = max(1, int((time.perf_counter() - started) * 1000))

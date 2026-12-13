@@ -1,6 +1,8 @@
+from decimal import Decimal
 from io import BytesIO
 from typing import Any
 
+import httpx
 import pytesseract  # type: ignore[import-untyped]
 import pytest
 from PIL import Image
@@ -10,7 +12,9 @@ from finance_ai_lab.core.config import Settings
 from finance_ai_lab.core.security import ActorContext, ActorRole
 from finance_ai_lab.modules.ai_extraction import providers
 from finance_ai_lab.modules.ai_extraction.providers import (
+    GeminiVisionInvoiceExtractor,
     OcrGeminiInvoiceExtractor,
+    OpenAICompatibleInvoiceExtractor,
     ProviderRawResult,
 )
 from finance_ai_lab.modules.ai_extraction.schemas import ExtractionStatus
@@ -176,3 +180,91 @@ def test_settings_ocr_gemini_with_key_defaults_dpi_300() -> None:
         gemini_api_key="test-gemini-key",
     )
     assert settings.ocr_dpi == 300
+
+
+def _status_transport(status_code: int) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, json={"error": {"message": "upstream boom"}})
+
+    return httpx.MockTransport(handler)
+
+
+def _gemini_result(
+    transport: httpx.BaseTransport, *, timeout_seconds: float = 20.0
+) -> ProviderRawResult:
+    extractor = GeminiVisionInvoiceExtractor(
+        api_key="test-gemini-key", timeout_seconds=timeout_seconds, transport=transport
+    )
+    return extractor.extract(
+        file_bytes=b"%PDF-1.4\n%%EOF\n",
+        content_type="application/pdf",
+        filename="inv.pdf",
+        prompt_version="v1",
+    )
+
+
+def _gateway_result(transport: httpx.BaseTransport) -> ProviderRawResult:
+    extractor = OpenAICompatibleInvoiceExtractor(
+        base_url="http://gateway.test/v1",
+        api_key="test-gateway-key",
+        model_name="test-model",
+        timeout_seconds=1.5,
+        transport=transport,
+    )
+    return extractor.extract(
+        file_bytes=b"INVOICE_NO: INV-1\nVENDOR_TAX_CODE: 0301234567\n",
+        content_type="text/plain",
+        filename="inv.txt",
+        prompt_version="v1",
+    )
+
+
+def _assert_error_result_preserved(result: ProviderRawResult) -> None:
+    assert result.raw_json is None
+    assert result.raw_text is None
+    assert result.input_tokens == 0
+    assert result.output_tokens == 0
+    assert result.estimated_cost_usd == Decimal("0.000000")
+    assert result.latency_ms >= 1
+
+
+def test_gemini_http_429_status_code_retained() -> None:
+    result = _gemini_result(_status_transport(429))
+
+    assert result.status_code == 429
+    assert result.error_status_code == 429
+    assert result.error == "Gemini API failure: HTTPStatusError"
+    _assert_error_result_preserved(result)
+
+
+def test_openai_gateway_http_503_status_code_retained() -> None:
+    result = _gateway_result(_status_transport(503))
+
+    assert result.status_code == 503
+    assert result.error_status_code == 503
+    assert result.error == "OpenAI-compatible gateway failure: HTTPStatusError"
+    _assert_error_result_preserved(result)
+
+
+def test_gemini_timeout_has_no_status_code_and_keeps_timeout_text() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Upstream Gemini timed out")
+
+    result = _gemini_result(httpx.MockTransport(handler), timeout_seconds=1.5)
+
+    assert result.status_code is None
+    assert result.error_status_code is None
+    assert result.error == "Gemini request timed out after 1.5s"
+    _assert_error_result_preserved(result)
+
+
+def test_openai_gateway_connection_error_has_no_status_code() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    result = _gateway_result(httpx.MockTransport(handler))
+
+    assert result.status_code is None
+    assert result.error_status_code is None
+    assert result.error == "OpenAI-compatible gateway failure: ConnectError"
+    _assert_error_result_preserved(result)

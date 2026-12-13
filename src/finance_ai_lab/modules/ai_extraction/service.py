@@ -429,6 +429,7 @@ class AIExtractionService:
             validation_errors=validation_errors,
             created_by=actor.actor_id,
             request_id=request_id,
+            provider_status_code=raw.error_status_code,
         )
 
         if self._repo is None:
@@ -456,10 +457,13 @@ class AIExtractionService:
                 request_id=create_data.request_id,
                 created_at=now,
                 updated_at=now,
+                provider_status_code=create_data.provider_status_code,
             )
             return ephemeral, math_preview, False
 
         record, created = self._repo.insert_or_get_dedup(create_data)
+        if created and raw.error_status_code is not None:
+            object.__setattr__(record, "provider_status_code", raw.error_status_code)
         deduplicated = not created
         record = self._maybe_auto_submit(
             record=record,

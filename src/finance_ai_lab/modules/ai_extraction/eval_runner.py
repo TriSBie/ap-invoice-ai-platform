@@ -181,6 +181,10 @@ _NUMERIC_FIELDS = frozenset(
         "declared_subtotal",
         "declared_vat",
         "declared_total",
+        # Line-item quantity/unit_price are compared numerically too (so
+        # 2, "2" and Decimal("2") are the same value at the same index).
+        "quantity",
+        "unit_price",
     }
 )
 _SKIPPED_BUDGET = "SKIPPED_BUDGET"
@@ -216,6 +220,23 @@ class EinvoiceEvalReport:
     summary: dict[str, Any]
 
 
+def _coerce_provider_status_code(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _record_provider_status_code(record: Any) -> int | None:
+    # Structured provider status is added by the provider layer; older records
+    # may not carry the field at all, so read it defensively.
+    return _coerce_provider_status_code(
+        getattr(record, "provider_status_code", None) or getattr(record, "error_status_code", None)
+    )
+
+
 def _field_correct(field: str, expected: Any, actual: Any) -> bool:
     if actual is None:
         return False
@@ -237,7 +258,7 @@ def _description_similarity(expected: str, actual: str) -> Decimal:
 
 def _score_payload(
     expected: dict[str, Any], payload: dict[str, Any] | None
-) -> tuple[dict[str, bool], int, int, Decimal]:
+) -> tuple[dict[str, bool], int, int, int, Decimal]:
     actual_payload = payload or {}
     field_results: dict[str, bool] = {}
     for field in CRITICAL_FIELDS:
@@ -267,7 +288,7 @@ def _score_payload(
         if similarities
         else Decimal("0")
     )
-    return field_results, len(expected_lines), matched, avg_similarity
+    return field_results, len(expected_lines), matched, len(actual_lines), avg_similarity
 
 
 def _provider_model_and_prompt(service: AIExtractionService) -> tuple[str, str]:
@@ -358,9 +379,9 @@ def run_einvoice_eval(
     Refuses to run unless the manifest is marked ``synthetic: true`` so real
     documents can never be sent to a free-tier provider by accident. Results
     are cached per (case, branch, level, model, prompt_version); ``max_calls``
-    caps uncached provider calls and a 429 in validation errors stops the
-    current branch (remaining cases are reported as skipped, never retried
-    blindly).
+    caps uncached provider calls and a structured provider 429 status stops
+    the current branch (remaining uncached cases are reported as skipped,
+    never retried blindly); a 429 result is not written to the cache.
     """
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("synthetic") is not True:
@@ -531,6 +552,7 @@ def run_einvoice_eval(
                 content_type=send_type,
                 actor=actor,
             )
+            provider_status_code = _record_provider_status_code(record)
             cached = {
                 "model_name": model_name,
                 "prompt_version": prompt_version,
@@ -547,32 +569,55 @@ def run_einvoice_eval(
                     else None
                 ),
             }
-            if cache_path is not None:
+            if provider_status_code is not None:
+                cached["provider_status_code"] = provider_status_code
+            # Check the structured 429 status before any cache write: a
+            # rate-limited result must never be cached (a later run would
+            # otherwise replay it as a legitimate result), and the branch
+            # stops here. The current case is still scored from the
+            # in-memory record below.
+            if provider_status_code == 429:
+                rate_limited_branches.add(branch)
+            elif cache_path is not None:
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
                 cache_path.write_text(
                     json.dumps(cached, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
-            if any("429" in e for e in record.validation_errors):
-                rate_limited_branches.add(branch)
             from_cache = False
         else:
             from_cache = True
+            # A cached 429 (written by an older run/tool) still stops the
+            # branch for subsequent uncached cases; legacy cache entries
+            # without the field are read via .get() and simply yield None.
+            if _coerce_provider_status_code(cached.get("provider_status_code")) == 429:
+                rate_limited_branches.add(branch)
 
         assert cached is not None
         payload = cached.get("extracted_payload")
-        field_results, lines_expected, lines_matched, similarity = _score_payload(
+        field_results, lines_expected, lines_matched, lines_actual, similarity = _score_payload(
             expected, payload if isinstance(payload, dict) else None
         )
         actual_status = str(cached["status"])
         accepted = actual_status == "EXTRACTED"
-        critical_correct = bool(field_results) and all(field_results.values())
+        # Critical correctness is whole-document: when the expected payload
+        # carries line_items, every expected line must match at the same
+        # index (quantity and unit_price correct), the line count must be
+        # identical, and every expected critical field must be correct.
+        # Totals alone passing (e.g. 2x100k extracted as 1x200k) is wrong.
+        if "line_items" in expected:
+            lines_correct = lines_matched == lines_expected and lines_actual == lines_expected
+            critical_correct = all(field_results.values()) and lines_correct
+        else:
+            critical_correct = bool(field_results) and all(field_results.values())
         if not expected:
             critical_correct = actual_status == expected_status
         # False accept means the gate let a WRONG extraction through. When the
-        # manifest carries expected fields, wrongness is field-level: a case
-        # expected MANUAL_ENTRY by branch policy (e.g. the XML TChat=3 discount
-        # rule R2) whose fields all extract correctly is not a false accept.
-        # Without expected fields, accepting a should-be-manual case is one.
+        # manifest carries expected fields, wrongness is whole-document as
+        # above: a case expected MANUAL_ENTRY by branch policy (e.g. the XML
+        # TChat=3 discount rule R2) whose whole document extracts correctly
+        # is not a false accept, but an accepted whole-document mismatch
+        # (critical fields and/or lines) is one. Without expected fields,
+        # accepting a should-be-manual case is a false accept.
         if expected:
             false_accept = accepted and not critical_correct
         else:

@@ -29,6 +29,9 @@ class CreateExtractionData:
     validation_errors: list[str]
     created_by: str
     request_id: str | None
+    # Not persisted: carries the provider HTTP status for this run only
+    # (eval runner uses it to stop on 429 without caching transient errors).
+    provider_status_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +58,7 @@ class ExtractionRecord:
     request_id: str | None
     created_at: datetime
     updated_at: datetime
+    provider_status_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

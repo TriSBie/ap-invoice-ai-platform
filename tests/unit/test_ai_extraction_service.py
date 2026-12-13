@@ -41,6 +41,44 @@ class _CrashingProvider:
         raise RuntimeError("Simulated upstream SDK panic")
 
 
+class _RateLimitedProvider:
+    provider_name = "ratelimited"
+    model_name = "rl-v1"
+
+    def extract(
+        self,
+        *,
+        file_bytes: bytes,
+        content_type: str,
+        filename: str,
+        prompt_version: str,
+    ) -> ProviderRawResult:
+        return ProviderRawResult(
+            provider=self.provider_name,
+            model_name=self.model_name,
+            raw_json=None,
+            raw_text=None,
+            input_tokens=0,
+            output_tokens=0,
+            estimated_cost_usd=Decimal("0.000000"),
+            latency_ms=1,
+            error="OpenAI-compatible gateway failure: HTTPStatusError",
+            error_status_code=429,
+        )
+
+
+def test_service_record_carries_provider_status_code() -> None:
+    service = AIExtractionService(provider=_RateLimitedProvider())
+    record, _math, _dedup = service.extract_invoice(
+        file_bytes=b"INVOICE_NO: 1",
+        filename="inv.txt",
+        content_type="text/plain",
+        actor=ACTOR,
+    )
+    assert record.status == "MANUAL_ENTRY"
+    assert record.provider_status_code == 429
+
+
 def test_estimate_cost_usd_uses_exact_decimal_math() -> None:
     # gemini-2.5-flash: $0.30 / 1M input, $2.50 / 1M output
     # 10,000 input ($0.003) + 1,000 output ($0.0025) = $0.005500
