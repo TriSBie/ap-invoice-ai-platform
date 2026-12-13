@@ -846,14 +846,14 @@ footer { color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line
   <div class="blk">
     <div class="blk-h"><div><span class="eyebrow">Tám chặng</span><h2>Một hóa đơn đi qua tám cửa</h2></div><span class="count">từ mail đến ERP</span></div>
     <ol class="steps">
-      <li><b>Tiếp nhận.</b> Chứng từ đến bằng webhook hoặc email. Với email, hệ thống tách từng đính kèm, giải nén ZIP và mỗi thư chỉ chuyển tiếp một tệp chính — có XML thì XML.</li>
-      <li><b>Đọc chứng từ.</b> File được kiểm kích thước và chữ ký thật trong file (magic bytes). XML ký số đi thẳng vào bộ đọc XML; file khác đi theo provider đã cấu hình.</li>
-      <li><b>Kiểm số.</b> Mọi số tiền tính lại bằng <code>Decimal</code>. Nếu tổng không cộng khớp, điểm tin cậy bị ép về 0 và hóa đơn dừng ở hàng nhập tay.</li>
-      <li><b>Đối chiếu ba chiều.</b> Số tiền và số lượng lũy kế được so với đơn hàng (PO) và biên nhận hàng (GRN) trong một giao dịch có khóa PO.</li>
-      <li><b>Chờ duyệt.</b> Máy không tự trả tiền: hóa đơn đạt kiểm vẫn chờ một người duyệt, người duyệt phải khác người tạo (SoD).</li>
-      <li><b>Duyệt nguyên tử.</b> Lệnh duyệt ghi đồng thời: hóa đơn thành <code>APPROVED</code>, một dòng nhật ký bất biến và một dòng outbox chờ gửi ERP.</li>
-      <li><b>Gửi ERP qua worker.</b> Worker lấy việc bằng lease, gửi ra ngoài rồi mới chốt kết quả; lỗi thì thử lại có giãn cách, hết lượt thì dừng chờ người kiểm tra.</li>
-      <li><b>Đối soát.</b> Chỉ khi không còn dòng lỗi và không còn hóa đơn mồ côi thì hệ thống mới báo sổ và ERP đang khớp nhau.</li>
+      <li><span><b>Tiếp nhận.</b> Chứng từ đến bằng webhook hoặc email. Với email, hệ thống tách từng đính kèm, giải nén ZIP và mỗi thư chỉ chuyển tiếp một tệp chính — có XML thì XML.</span></li>
+      <li><span><b>Đọc chứng từ.</b> File được kiểm kích thước và chữ ký thật trong file (magic bytes). XML ký số đi thẳng vào bộ đọc XML; file khác đi theo provider đã cấu hình.</span></li>
+      <li><span><b>Kiểm số.</b> Mọi số tiền tính lại bằng <code>Decimal</code>. Nếu tổng không cộng khớp, điểm tin cậy bị ép về 0 và hóa đơn dừng ở hàng nhập tay.</span></li>
+      <li><span><b>Đối chiếu ba chiều.</b> Số tiền và số lượng lũy kế được so với đơn hàng (PO) và biên nhận hàng (GRN) trong một giao dịch có khóa PO.</span></li>
+      <li><span><b>Chờ duyệt.</b> Máy không tự trả tiền: hóa đơn đạt kiểm vẫn chờ một người duyệt, người duyệt phải khác người tạo (SoD).</span></li>
+      <li><span><b>Duyệt nguyên tử.</b> Lệnh duyệt ghi đồng thời: hóa đơn thành <code>APPROVED</code>, một dòng nhật ký bất biến và một dòng outbox chờ gửi ERP.</span></li>
+      <li><span><b>Gửi ERP qua worker.</b> Worker lấy việc bằng lease, gửi ra ngoài rồi mới chốt kết quả; lỗi thì thử lại có giãn cách, hết lượt thì dừng chờ người kiểm tra.</span></li>
+      <li><span><b>Đối soát.</b> Chỉ khi không còn dòng lỗi và không còn hóa đơn mồ côi thì hệ thống mới báo sổ và ERP đang khớp nhau.</span></li>
     </ol>
   </div>
   <div class="blk">
@@ -868,9 +868,9 @@ footer { color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line
   <div class="blk">
     <div class="blk-h"><div><span class="eyebrow">Ví dụ bằng số</span><h2>Đi xuyên một hóa đơn thật trong bộ mẫu</h2></div></div>
     <ol class="steps">
-      <li>Hóa đơn VND: subtotal 1.000.000, chiết khấu 100.000, VAT 8% trên 900.000 = 72.000, tổng phải trả **972.000**. Các phép kiểm toán đều khớp.</li>
-      <li>Nhưng MST nhà cung cấp sau chuẩn hóa (<code>0301234567-001</code>) không khớp MST chủ PO trong dữ liệu mẫu (<code>0309876543-001</code>), nên hóa đơn vào hàng chờ soát với lý do lệch nhà cung cấp.</li>
-      <li>Bài học từ ví dụ: <b>cộng đúng tiền</b> và <b>đủ điều kiện trả cho nhà cung cấp này</b> là hai kiểm tra riêng — một hóa đơn có thể đúng số học mà vẫn chưa được chi.</li>
+      <li><span>Hóa đơn VND: subtotal 1.000.000, chiết khấu 100.000, VAT 8% trên 900.000 = 72.000, tổng phải trả **972.000**. Các phép kiểm toán đều khớp.</span></li>
+      <li><span>Nhưng MST nhà cung cấp sau chuẩn hóa (<code>0301234567-001</code>) không khớp MST chủ PO trong dữ liệu mẫu (<code>0309876543-001</code>), nên hóa đơn vào hàng chờ soát với lý do lệch nhà cung cấp.</span></li>
+      <li><span>Bài học từ ví dụ: <b>cộng đúng tiền</b> và <b>đủ điều kiện trả cho nhà cung cấp này</b> là hai kiểm tra riêng — một hóa đơn có thể đúng số học mà vẫn chưa được chi.</span></li>
     </ol>
   </div>
 </section>
