@@ -3,11 +3,18 @@
 Branches: ``xml`` (signed XML + error variants, fully local $0),
 ``textlayer`` (clean PDF text layer -> inner text provider), and
 ``ocr-<level>`` (Tesseract OCR of generated scans -> inner provider).
-The inner provider for text is chosen with ``--ocr-inner`` (default auto:
-Gemini when a key is configured, else the OpenAI-compatible gateway from
-settings, else the local extractor). Nothing here needs a paid endpoint:
-the local/XML branches are $0, and any remote inner provider only ever sees
-synthetic documents (the runner refuses non-synthetic manifests).
+The inner provider for text is chosen with ``--ocr-inner`` (default
+``local``, even when remote keys are configured; the legacy ``auto`` value
+is a fail-safe alias that also resolves to ``local`` and never infers a
+remote provider from the environment). A remote inner provider
+(``gemini`` / ``openai_compatible``) is constructed only when explicitly
+selected *and* ``--max-calls`` gives an explicit positive finite cap, and
+the inner provider is not constructed at all for an ``xml``-only run.
+There is no fallback between local and remote choices: an explicit remote
+choice without its key or cap fails closed instead of silently downgrading.
+Nothing here needs a paid endpoint: the local/XML branches are $0, and any
+remote inner provider only ever sees synthetic documents (the runner
+refuses non-synthetic manifests).
 
 Examples:
     python scripts/run_ocr_eval.py --branches xml
@@ -18,6 +25,7 @@ Examples:
 
 import argparse
 import json
+import math
 import shutil
 import sys
 from dataclasses import asdict
@@ -45,15 +53,38 @@ from finance_ai_lab.modules.ai_extraction.providers import (  # noqa: E402
 from finance_ai_lab.modules.ai_extraction.service import AIExtractionService  # noqa: E402
 
 
-def _build_inner_provider(choice: str) -> tuple[InvoiceExtractorProvider, str]:
+_REMOTE_INNER_CHOICES = frozenset({"gemini", "openai_compatible"})
+
+
+def _resolve_inner_choice(choice: str) -> str:
+    """Resolve ``--ocr-inner`` without ever inferring a remote provider.
+
+    ``auto`` is kept only as a fail-safe alias for ``local`` so older
+    invocations cannot silently spend quota just because a key happens to
+    be present in the environment.
+    """
+    return "local" if choice == "auto" else choice
+
+
+def _require_positive_finite_cap(choice: str, max_calls: int | None) -> None:
+    """Fail closed unless a remote choice carries an explicit positive cap."""
+    if choice not in _REMOTE_INNER_CHOICES:
+        return
+    if max_calls is None or not math.isfinite(max_calls) or max_calls <= 0:
+        raise SystemExit(
+            f"ERROR: --ocr-inner {choice} requires an explicit positive "
+            "--max-calls cap (remote inner providers are opt-in and capped)"
+        )
+
+
+def _build_inner_provider(
+    choice: str, *, max_calls: int | None = None
+) -> tuple[InvoiceExtractorProvider, str]:
+    choice = _resolve_inner_choice(choice)
+    _require_positive_finite_cap(choice, max_calls)
+    if choice == "local":
+        return LocalStructuredInvoiceExtractor(), "local"
     settings = get_settings()
-    if choice == "auto":
-        if settings.gemini_api_key is not None:
-            choice = "gemini"
-        elif settings.ai_api_key is not None and (settings.ai_base_url or "").strip():
-            choice = "openai_compatible"
-        else:
-            choice = "local"
     if choice == "gemini":
         if settings.gemini_api_key is None:
             raise SystemExit("ERROR: --ocr-inner gemini requires GEMINI_API_KEY in env")
@@ -79,7 +110,8 @@ def _build_inner_provider(choice: str) -> tuple[InvoiceExtractorProvider, str]:
             ),
             "openai_compatible",
         )
-    return LocalStructuredInvoiceExtractor(), "local"
+    # Unreachable via argparse choices; fail closed rather than falling back.
+    raise SystemExit(f"ERROR: unknown --ocr-inner {choice!r}")
 
 
 def _render_markdown(report: Any, meta: dict[str, Any]) -> str:
@@ -148,13 +180,23 @@ def main() -> None:
     )
     parser.add_argument("--cache-dir", type=Path, default=ROOT / "evals" / "reports" / "cache")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "evals" / "reports")
-    parser.add_argument("--max-calls", type=int, default=None, help="Cap uncached provider calls")
+    parser.add_argument(
+        "--max-calls",
+        type=int,
+        default=None,
+        help="Cap uncached provider calls (explicit positive cap required for remote)",
+    )
     parser.add_argument("--throttle-seconds", type=float, default=0.0)
     parser.add_argument("--allow-sha1", action="store_true")
     parser.add_argument(
         "--ocr-inner",
         choices=("auto", "gemini", "openai_compatible", "local"),
-        default="auto",
+        default="local",
+        help=(
+            "Inner provider for text/OCR branches (default local, even when "
+            "remote keys are configured; 'auto' also resolves to local). "
+            "Remote choices require --max-calls > 0."
+        ),
     )
     args = parser.parse_args()
 
@@ -163,8 +205,23 @@ def main() -> None:
     if manifest.get("synthetic") is not True:
         parser.error("manifest is not marked synthetic:true; refusing to run (O6)")
 
+    # Validate branch names before constructing any provider so a typo can
+    # never trigger remote construction (the synthetic guard above already
+    # ran, before any provider construction).
+    for branch in branches:
+        if not (branch == "xml" or branch == "textlayer" or branch.startswith("ocr-")):
+            parser.error(f"unknown branch {branch!r}")
+
     settings = get_settings()
-    inner, inner_kind = _build_inner_provider(args.ocr_inner)
+    # Lazy inner construction: an xml-only run never needs (and must never
+    # construct) the text/OCR inner provider, remote or otherwise. A remote
+    # inner is built only for text/OCR branches, and _build_inner_provider
+    # fail-closes unless the choice was explicit and --max-calls is a
+    # positive finite cap.
+    inner: InvoiceExtractorProvider | None = None
+    inner_kind = "local"
+    if any(branch != "xml" for branch in branches):
+        inner, inner_kind = _build_inner_provider(args.ocr_inner, max_calls=args.max_calls)
 
     xml_provider = XmlEInvoiceExtractor(
         company_tax_code=str(manifest.get("company_tax_code") or "") or None,
@@ -185,8 +242,10 @@ def main() -> None:
         if branch == "xml":
             branch_services[branch] = _service(LocalStructuredInvoiceExtractor())
         elif branch == "textlayer" or branch.startswith("ocr-"):
+            if inner is None:  # pragma: no cover - guarded by needs-inner above
+                parser.error(f"internal error: no inner provider for branch {branch!r}")
             branch_services[branch] = _service(inner)
-        else:
+        else:  # pragma: no cover - pre-validated above
             parser.error(f"unknown branch {branch!r}")
 
     if any(b.startswith("ocr-") for b in branches) and shutil.which("tesseract") is None:
