@@ -1,3 +1,5 @@
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,9 +34,29 @@ class FakeErpOutboxRepository:
     ) -> None:
         self._rows: dict[int, ErpOutboxRow] = {r.id: r for r in (rows or [])}
         self._summary = summary
-        self.in_tx: bool = False
+        # Concurrent dispatch posts several rows at once; a bare bool/list would race.
+        # State and the event log use separate locks so recording an event never
+        # waits on a row mutation (and the other way around).
+        self._lock = threading.Lock()
+        self._event_lock = threading.Lock()
+        self._tx_depth = 0
         self.events: list[str] = []
         self.recorded_backoffs: dict[int, int] = {}
+
+    @property
+    def in_tx(self) -> bool:
+        with self._event_lock:
+            return self._tx_depth > 0
+
+    def _enter_tx(self, event: str) -> None:
+        with self._event_lock:
+            self._tx_depth += 1
+            self.events.append(event)
+
+    def _leave_tx(self, event: str) -> None:
+        with self._event_lock:
+            self.events.append(event)
+            self._tx_depth -= 1
 
     def claim_pending_batch(
         self,
@@ -42,41 +64,40 @@ class FakeErpOutboxRepository:
         max_attempts: int = 5,
         lease_seconds: int = 300,
     ) -> list[ErpOutboxRow]:
-        self.in_tx = True
-        self.events.append("claim_begin")
+        self._enter_tx("claim_begin")
         try:
-            now = datetime.now(UTC)
-            eligible = [
-                r
-                for r in self._rows.values()
-                if r.status in {"PENDING", "FAILED", "PROCESSING"}
-                and r.attempts < max_attempts
-                and r.next_retry_at <= now
-            ]
-            eligible.sort(key=lambda r: (r.next_retry_at, r.id))
-            claimed: list[ErpOutboxRow] = []
-            for row in eligible[:limit]:
-                updated = ErpOutboxRow(
-                    id=row.id,
-                    aggregate_type=row.aggregate_type,
-                    aggregate_id=row.aggregate_id,
-                    event_type=row.event_type,
-                    idempotency_key=row.idempotency_key,
-                    payload=row.payload,
-                    status="PROCESSING",
-                    attempts=row.attempts + 1,
-                    last_error=row.last_error,
-                    external_erp_ref=row.external_erp_ref,
-                    next_retry_at=row.next_retry_at,
-                    created_at=row.created_at,
-                    sent_at=row.sent_at,
-                )
-                self._rows[row.id] = updated
-                claimed.append(updated)
-            return claimed
+            with self._lock:
+                now = datetime.now(UTC)
+                eligible = [
+                    r
+                    for r in self._rows.values()
+                    if r.status in {"PENDING", "FAILED", "PROCESSING"}
+                    and r.attempts < max_attempts
+                    and r.next_retry_at <= now
+                ]
+                eligible.sort(key=lambda r: (r.next_retry_at, r.id))
+                claimed: list[ErpOutboxRow] = []
+                for row in eligible[:limit]:
+                    updated = ErpOutboxRow(
+                        id=row.id,
+                        aggregate_type=row.aggregate_type,
+                        aggregate_id=row.aggregate_id,
+                        event_type=row.event_type,
+                        idempotency_key=row.idempotency_key,
+                        payload=row.payload,
+                        status="PROCESSING",
+                        attempts=row.attempts + 1,
+                        last_error=row.last_error,
+                        external_erp_ref=row.external_erp_ref,
+                        next_retry_at=row.next_retry_at,
+                        created_at=row.created_at,
+                        sent_at=row.sent_at,
+                    )
+                    self._rows[row.id] = updated
+                    claimed.append(updated)
+                return claimed
         finally:
-            self.events.append("claim_end")
-            self.in_tx = False
+            self._leave_tx("claim_end")
 
     def mark_sent_and_post_invoice(
         self,
@@ -89,42 +110,41 @@ class FakeErpOutboxRepository:
         request_id: str | None = None,
         expected_attempts: int | None = None,
     ) -> ErpOutboxRow:
-        self.in_tx = True
-        self.events.append(f"mark_sent_begin:{outbox_id}")
+        self._enter_tx(f"mark_sent_begin:{outbox_id}")
         try:
-            row = self._rows.get(outbox_id)
-            if row is None:
-                raise NotFoundError(
-                    code="OUTBOX_NOT_FOUND",
-                    message=f"Outbox record {outbox_id} not found",
+            with self._lock:
+                row = self._rows.get(outbox_id)
+                if row is None:
+                    raise NotFoundError(
+                        code="OUTBOX_NOT_FOUND",
+                        message=f"Outbox record {outbox_id} not found",
+                    )
+                if row.status != "PROCESSING" or (
+                    expected_attempts is not None and row.attempts != expected_attempts
+                ):
+                    raise ConflictError(
+                        code="OUTBOX_LEASE_LOST",
+                        message=f"Outbox record {outbox_id} lease was lost",
+                    )
+                updated = ErpOutboxRow(
+                    id=row.id,
+                    aggregate_type=row.aggregate_type,
+                    aggregate_id=invoice_id,
+                    event_type=row.event_type,
+                    idempotency_key=row.idempotency_key,
+                    payload=row.payload,
+                    status="SENT",
+                    attempts=row.attempts,
+                    last_error=None,
+                    external_erp_ref=external_erp_ref,
+                    next_retry_at=row.next_retry_at,
+                    created_at=row.created_at,
+                    sent_at=datetime.now(UTC),
                 )
-            if row.status != "PROCESSING" or (
-                expected_attempts is not None and row.attempts != expected_attempts
-            ):
-                raise ConflictError(
-                    code="OUTBOX_LEASE_LOST",
-                    message=f"Outbox record {outbox_id} lease was lost",
-                )
-            updated = ErpOutboxRow(
-                id=row.id,
-                aggregate_type=row.aggregate_type,
-                aggregate_id=invoice_id,
-                event_type=row.event_type,
-                idempotency_key=row.idempotency_key,
-                payload=row.payload,
-                status="SENT",
-                attempts=row.attempts,
-                last_error=None,
-                external_erp_ref=external_erp_ref,
-                next_retry_at=row.next_retry_at,
-                created_at=row.created_at,
-                sent_at=datetime.now(UTC),
-            )
-            self._rows[outbox_id] = updated
-            return updated
+                self._rows[outbox_id] = updated
+                return updated
         finally:
-            self.events.append(f"mark_sent_end:{outbox_id}")
-            self.in_tx = False
+            self._leave_tx(f"mark_sent_end:{outbox_id}")
 
     def mark_failed_with_backoff(
         self,
@@ -134,43 +154,42 @@ class FakeErpOutboxRepository:
         backoff_seconds: int,
         expected_attempts: int | None = None,
     ) -> ErpOutboxRow:
-        self.in_tx = True
-        self.events.append(f"mark_failed_begin:{outbox_id}")
+        self._enter_tx(f"mark_failed_begin:{outbox_id}")
         try:
-            row = self._rows.get(outbox_id)
-            if row is None:
-                raise NotFoundError(
-                    code="OUTBOX_NOT_FOUND",
-                    message=f"Outbox record {outbox_id} not found",
+            with self._lock:
+                row = self._rows.get(outbox_id)
+                if row is None:
+                    raise NotFoundError(
+                        code="OUTBOX_NOT_FOUND",
+                        message=f"Outbox record {outbox_id} not found",
+                    )
+                if row.status != "PROCESSING" or (
+                    expected_attempts is not None and row.attempts != expected_attempts
+                ):
+                    raise ConflictError(
+                        code="OUTBOX_LEASE_LOST",
+                        message=f"Outbox record {outbox_id} lease was lost",
+                    )
+                self.recorded_backoffs[outbox_id] = backoff_seconds
+                updated = ErpOutboxRow(
+                    id=row.id,
+                    aggregate_type=row.aggregate_type,
+                    aggregate_id=row.aggregate_id,
+                    event_type=row.event_type,
+                    idempotency_key=row.idempotency_key,
+                    payload=row.payload,
+                    status="FAILED",
+                    attempts=row.attempts,
+                    last_error=error_message[:500],
+                    external_erp_ref=row.external_erp_ref,
+                    next_retry_at=datetime.now(UTC) + timedelta(seconds=backoff_seconds),
+                    created_at=row.created_at,
+                    sent_at=row.sent_at,
                 )
-            if row.status != "PROCESSING" or (
-                expected_attempts is not None and row.attempts != expected_attempts
-            ):
-                raise ConflictError(
-                    code="OUTBOX_LEASE_LOST",
-                    message=f"Outbox record {outbox_id} lease was lost",
-                )
-            self.recorded_backoffs[outbox_id] = backoff_seconds
-            updated = ErpOutboxRow(
-                id=row.id,
-                aggregate_type=row.aggregate_type,
-                aggregate_id=row.aggregate_id,
-                event_type=row.event_type,
-                idempotency_key=row.idempotency_key,
-                payload=row.payload,
-                status="FAILED",
-                attempts=row.attempts,
-                last_error=error_message[:500],
-                external_erp_ref=row.external_erp_ref,
-                next_retry_at=datetime.now(UTC) + timedelta(seconds=backoff_seconds),
-                created_at=row.created_at,
-                sent_at=row.sent_at,
-            )
-            self._rows[outbox_id] = updated
-            return updated
+                self._rows[outbox_id] = updated
+                return updated
         finally:
-            self.events.append(f"mark_failed_end:{outbox_id}")
-            self.in_tx = False
+            self._leave_tx(f"mark_failed_end:{outbox_id}")
 
     def reset_for_manual_retry(
         self, outbox_id: int, *, actor_id: str, actor_role: str, request_id: str | None
@@ -487,23 +506,25 @@ def test_stale_worker_cannot_overwrite_sent_row_back_to_failed() -> None:
             idempotency_key: str,
             payload: dict[str, Any],
         ) -> ErpPostResult:
-            # Simulate Worker B reclaiming and completing the row while Worker A was mid-flight
-            current = repo._rows[1]
-            repo._rows[1] = ErpOutboxRow(
-                id=current.id,
-                aggregate_type=current.aggregate_type,
-                aggregate_id=current.aggregate_id,
-                event_type=current.event_type,
-                idempotency_key=current.idempotency_key,
-                payload=current.payload,
-                status="SENT",
-                attempts=current.attempts + 1,
-                last_error=None,
-                external_erp_ref="SAP-AP-000301",
-                next_retry_at=current.next_retry_at,
-                created_at=current.created_at,
-                sent_at=datetime.now(UTC),
-            )
+            # Simulate Worker B reclaiming and completing the row while Worker A was mid-flight.
+            # Goes through the same lock the fake uses for its own mutations.
+            with repo._lock:
+                current = repo._rows[1]
+                repo._rows[1] = ErpOutboxRow(
+                    id=current.id,
+                    aggregate_type=current.aggregate_type,
+                    aggregate_id=current.aggregate_id,
+                    event_type=current.event_type,
+                    idempotency_key=current.idempotency_key,
+                    payload=current.payload,
+                    status="SENT",
+                    attempts=current.attempts + 1,
+                    last_error=None,
+                    external_erp_ref="SAP-AP-000301",
+                    next_retry_at=current.next_retry_at,
+                    created_at=current.created_at,
+                    sent_at=datetime.now(UTC),
+                )
             return ErpPostResult(success=False, error="Stale Worker A timeout")
 
     service = ErpIntegrationService(repo=repo, erp_client=LeaseStealingErpClient())
@@ -516,3 +537,96 @@ def test_stale_worker_cannot_overwrite_sent_row_back_to_failed() -> None:
     assert batch.results == []
     assert repo._rows[1].status == "SENT"
     assert repo._rows[1].external_erp_ref == "SAP-AP-000301"
+
+
+def test_dispatch_pending_batch_concurrency_is_bounded_and_preserves_claim_order() -> None:
+    repo = FakeErpOutboxRepository(
+        rows=[_sample_outbox_row(outbox_id, 100 + outbox_id) for outbox_id in range(1, 7)]
+    )
+
+    class SlowErpClient:
+        """Slow ERP client tracking how many calls are in flight at once."""
+
+        def __init__(self) -> None:
+            self._lock = threading.Lock()
+            self._current = 0
+            self.max_concurrent = 0
+
+        def post_invoice(
+            self,
+            *,
+            idempotency_key: str,
+            payload: dict[str, Any],
+        ) -> ErpPostResult:
+            invoice_id = int(payload["invoice_id"])
+            with self._lock:
+                self._current += 1
+                self.max_concurrent = max(self.max_concurrent, self._current)
+            try:
+                # Earlier-claimed rows sleep longest, so completion order differs
+                # from claim order; results must still follow claim order.
+                time.sleep(0.05 * (107 - invoice_id))
+                return ErpPostResult(success=True, external_ref=f"SAP-AP-{invoice_id:06d}")
+            finally:
+                with self._lock:
+                    self._current -= 1
+
+    slow_client = SlowErpClient()
+    service = ErpIntegrationService(repo=repo, erp_client=slow_client)
+    actor = ActorContext(actor_id="svc-erp-worker", role=ActorRole.ADMIN)
+
+    batch = service.dispatch_pending_batch(limit=10, actor=actor, concurrency=3)
+
+    assert 1 < slow_client.max_concurrent <= 3
+    assert batch.claimed == 6
+    assert batch.sent == 6
+    assert batch.failed == 0
+    assert [result.outbox_id for result in batch.results] == [1, 2, 3, 4, 5, 6]
+    assert [result.invoice_id for result in batch.results] == [101, 102, 103, 104, 105, 106]
+
+
+def test_dispatch_pending_batch_one_failure_does_not_drop_sibling_rows() -> None:
+    """A failing ERP post must not cancel the other rows already claimed in the same batch."""
+    repo = FakeErpOutboxRepository(
+        rows=[_sample_outbox_row(outbox_id, 100 + outbox_id) for outbox_id in range(1, 5)]
+    )
+    failing_invoice_id = 102
+
+    class MixedErpClient:
+        def post_invoice(
+            self,
+            *,
+            idempotency_key: str,
+            payload: dict[str, Any],
+        ) -> ErpPostResult:
+            invoice_id = int(payload["invoice_id"])
+            if invoice_id == failing_invoice_id:
+                return ErpPostResult(success=False, error="ERP rejected invoice 102")
+            return ErpPostResult(success=True, external_ref=f"SAP-AP-{invoice_id:06d}")
+
+    service = ErpIntegrationService(repo=repo, erp_client=MixedErpClient())
+    actor = ActorContext(actor_id="svc-erp-worker", role=ActorRole.ADMIN)
+
+    batch = service.dispatch_pending_batch(limit=10, actor=actor, concurrency=3)
+
+    assert batch.claimed == 4
+    assert batch.sent == 3
+    assert batch.failed == 1
+    assert [result.outbox_id for result in batch.results] == [1, 2, 3, 4]
+    failed = next(result for result in batch.results if result.outbox_id == 2)
+    assert failed.status == OutboxStatus.FAILED
+    assert failed.error == "ERP rejected invoice 102"
+    assert repo.recorded_backoffs[2] == compute_backoff_seconds(1)
+    assert {result.status for result in batch.results if result.outbox_id != 2} == {
+        OutboxStatus.SENT
+    }
+
+
+def test_dispatch_pending_batch_rejects_invalid_concurrency() -> None:
+    repo = FakeErpOutboxRepository(rows=[_sample_outbox_row(1, 101)])
+    service = ErpIntegrationService(repo=repo)
+    actor = ActorContext(actor_id="svc-erp-worker", role=ActorRole.ADMIN)
+
+    with pytest.raises(ValueError, match="concurrency"):
+        service.dispatch_pending_batch(limit=10, actor=actor, concurrency=0)
+    assert repo.events == []

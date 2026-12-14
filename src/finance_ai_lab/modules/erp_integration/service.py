@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from finance_ai_lab.core.exceptions import ConflictError
 from finance_ai_lab.core.security import ActorContext
@@ -59,102 +60,123 @@ class ErpIntegrationService:
         limit: int = 20,
         actor: ActorContext,
         request_id: str | None = None,
+        concurrency: int = 1,
     ) -> DispatchBatchResultDTO:
+        if concurrency < 1:
+            raise ValueError(f"concurrency must be >= 1, got {concurrency}")
         # Short atomic DB transaction ends as soon as claim_pending_batch returns.
         claimed_rows = self._repo.claim_pending_batch(
             limit=limit,
             max_attempts=self._max_attempts,
         )
 
-        results: list[DispatchItemResultDTO] = []
-        sent_count = 0
-        failed_count = 0
-
-        for row in claimed_rows:
-            outbound_payload = dict(row.payload)
-            outbound_payload.setdefault("invoice_id", row.aggregate_id)
-
-            # Outbound ERP call happens strictly outside any open DB transaction.
-            try:
-                post_result = self._erp_client.post_invoice(
-                    idempotency_key=row.idempotency_key,
-                    payload=outbound_payload,
-                )
-            except Exception as exc:
-                post_result = ErpPostResult(
-                    success=False,
-                    error=f"Unexpected ERP client error: {type(exc).__name__}: {exc}",
-                )
-
-            if post_result.success and post_result.external_ref:
-                try:
-                    updated = self._repo.mark_sent_and_post_invoice(
-                        outbox_id=row.id,
-                        invoice_id=row.aggregate_id,
-                        external_erp_ref=post_result.external_ref,
-                        actor_id=actor.actor_id,
-                        actor_role=actor.role.value,
+        if concurrency > 1 and len(claimed_rows) > 1:
+            # Each claimed row is fenced by its expected attempts, so rows can be
+            # posted concurrently without weakening the lease-lost skip semantics.
+            # Futures are collected in submission order, preserving claim order.
+            with ThreadPoolExecutor(max_workers=min(concurrency, len(claimed_rows))) as executor:
+                futures = [
+                    executor.submit(
+                        self._dispatch_claimed_row,
+                        row,
+                        actor=actor,
                         request_id=request_id,
-                        expected_attempts=row.attempts,
                     )
-                except ConflictError as exc:
-                    if exc.code == "OUTBOX_LEASE_LOST":
-                        logger.warning(
-                            "Skipping stale SENT update outbox_id=%s attempts=%s: %s",
-                            row.id,
-                            row.attempts,
-                            exc.message,
-                        )
-                        continue
-                    raise
-                sent_count += 1
-                results.append(
-                    DispatchItemResultDTO(
-                        outbox_id=updated.id,
-                        invoice_id=updated.aggregate_id,
-                        status=OutboxStatus(updated.status),
-                        external_erp_ref=updated.external_erp_ref,
-                        error=None,
-                        attempts=updated.attempts,
-                    )
-                )
-            else:
-                error_msg = post_result.error or "ERP posting failed without error details"
-                backoff = compute_backoff_seconds(row.attempts)
-                try:
-                    updated = self._repo.mark_failed_with_backoff(
-                        outbox_id=row.id,
-                        error_message=error_msg,
-                        backoff_seconds=backoff,
-                        expected_attempts=row.attempts,
-                    )
-                except ConflictError as exc:
-                    if exc.code == "OUTBOX_LEASE_LOST":
-                        logger.warning(
-                            "Skipping stale FAILED update outbox_id=%s attempts=%s: %s",
-                            row.id,
-                            row.attempts,
-                            exc.message,
-                        )
-                        continue
-                    raise
-                failed_count += 1
-                results.append(
-                    DispatchItemResultDTO(
-                        outbox_id=updated.id,
-                        invoice_id=updated.aggregate_id,
-                        status=OutboxStatus(updated.status),
-                        external_erp_ref=None,
-                        error=updated.last_error,
-                        attempts=updated.attempts,
-                    )
-                )
+                    for row in claimed_rows
+                ]
+                outcomes = [future.result() for future in futures]
+        else:
+            outcomes = [
+                self._dispatch_claimed_row(row, actor=actor, request_id=request_id)
+                for row in claimed_rows
+            ]
 
+        results = [outcome for outcome in outcomes if outcome is not None]
         return DispatchBatchResultDTO(
             claimed=len(claimed_rows),
-            sent=sent_count,
-            failed=failed_count,
+            sent=sum(1 for result in results if result.status == OutboxStatus.SENT),
+            failed=sum(1 for result in results if result.status == OutboxStatus.FAILED),
             results=results,
+        )
+
+    def _dispatch_claimed_row(
+        self,
+        row: ErpOutboxRow,
+        *,
+        actor: ActorContext,
+        request_id: str | None,
+    ) -> DispatchItemResultDTO | None:
+        outbound_payload = dict(row.payload)
+        outbound_payload.setdefault("invoice_id", row.aggregate_id)
+
+        # Outbound ERP call happens strictly outside any open DB transaction.
+        try:
+            post_result = self._erp_client.post_invoice(
+                idempotency_key=row.idempotency_key,
+                payload=outbound_payload,
+            )
+        except Exception as exc:
+            post_result = ErpPostResult(
+                success=False,
+                error=f"Unexpected ERP client error: {type(exc).__name__}: {exc}",
+            )
+
+        if post_result.success and post_result.external_ref:
+            try:
+                updated = self._repo.mark_sent_and_post_invoice(
+                    outbox_id=row.id,
+                    invoice_id=row.aggregate_id,
+                    external_erp_ref=post_result.external_ref,
+                    actor_id=actor.actor_id,
+                    actor_role=actor.role.value,
+                    request_id=request_id,
+                    expected_attempts=row.attempts,
+                )
+            except ConflictError as exc:
+                if exc.code == "OUTBOX_LEASE_LOST":
+                    logger.warning(
+                        "Skipping stale SENT update outbox_id=%s attempts=%s: %s",
+                        row.id,
+                        row.attempts,
+                        exc.message,
+                    )
+                    return None
+                raise
+            return DispatchItemResultDTO(
+                outbox_id=updated.id,
+                invoice_id=updated.aggregate_id,
+                status=OutboxStatus(updated.status),
+                external_erp_ref=updated.external_erp_ref,
+                error=None,
+                attempts=updated.attempts,
+            )
+
+        error_msg = post_result.error or "ERP posting failed without error details"
+        backoff = compute_backoff_seconds(row.attempts)
+        try:
+            updated = self._repo.mark_failed_with_backoff(
+                outbox_id=row.id,
+                error_message=error_msg,
+                backoff_seconds=backoff,
+                expected_attempts=row.attempts,
+            )
+        except ConflictError as exc:
+            if exc.code == "OUTBOX_LEASE_LOST":
+                logger.warning(
+                    "Skipping stale FAILED update outbox_id=%s attempts=%s: %s",
+                    row.id,
+                    row.attempts,
+                    exc.message,
+                )
+                return None
+            raise
+        return DispatchItemResultDTO(
+            outbox_id=updated.id,
+            invoice_id=updated.aggregate_id,
+            status=OutboxStatus(updated.status),
+            external_erp_ref=None,
+            error=updated.last_error,
+            attempts=updated.attempts,
         )
 
     def retry_failed_item(

@@ -72,7 +72,6 @@ services:
 
   erp-worker:
     build: .
-    container_name: finance-ai-lab-erp-worker
     restart: unless-stopped
     profiles:
       - full

@@ -10,13 +10,17 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import select
 import signal
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
+import psycopg
 from pydantic import TypeAdapter, ValidationError
 
 from finance_ai_lab.core.config import ErpOutboxMaxAttempts, Settings
@@ -33,6 +37,11 @@ from finance_ai_lab.modules.erp_integration.service import ErpIntegrationService
 logger = logging.getLogger("finance_ai_lab.erp_worker")
 
 WORKER_ACTOR = ActorContext(actor_id="svc-erp-worker", role=ActorRole.ADMIN)
+
+NOTIFY_CHANNEL = "erp_outbox_pending"
+# Sleep slices for the listener wait: short enough that SIGINT/SIGTERM (which only
+# set the stop event) is honoured promptly even during a long poll interval.
+_LISTENER_SELECT_SLICE_SECONDS = 1.0
 
 
 def _read_env_file_value(env_path: Path, key: str) -> str | None:
@@ -94,6 +103,30 @@ def resolve_max_attempts(cli_max_attempts: int | None) -> int:
         raise ValueError(f"Invalid ERP_OUTBOX_MAX_ATTEMPTS={raw!r}: must be 1..50") from exc
 
 
+def resolve_concurrency(cli_concurrency: int | None) -> int:
+    """--concurrency wins; else ERP_DISPATCH_CONCURRENCY (env, then .env); else 1.
+
+    Same precedence as DATABASE_URL / ERP_OUTBOX_MAX_ATTEMPTS. Invalid values
+    (0, negative, non-numeric) fail instead of silently falling back to 1.
+    """
+    if cli_concurrency is not None:
+        if cli_concurrency < 1:
+            raise ValueError(f"Invalid --concurrency={cli_concurrency}: must be >= 1")
+        return cli_concurrency
+    raw = os.environ.get("ERP_DISPATCH_CONCURRENCY", "").strip() or _read_env_file_value(
+        _project_env_path(), "ERP_DISPATCH_CONCURRENCY"
+    )
+    if not raw:
+        return 1
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid ERP_DISPATCH_CONCURRENCY={raw!r}: must be >= 1") from exc
+    if value < 1:
+        raise ValueError(f"Invalid ERP_DISPATCH_CONCURRENCY={raw!r}: must be >= 1")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Poll erp_outbox with SKIP LOCKED and dispatch approved AP invoices to ERP.",
@@ -114,6 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=20,
         help="Maximum outbox rows claimed per poll cycle (default: 20).",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=None,
+        help=(
+            "Maximum concurrent ERP dispatches per claimed batch "
+            "(default: ERP_DISPATCH_CONCURRENCY, else 1)."
+        ),
     )
     parser.add_argument(
         "--max-attempts",
@@ -137,6 +179,83 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _connect_listener(dsn: str) -> psycopg.Connection[Any]:
+    """Dedicated autocommit LISTEN connection, resolved from `dsn` outside the pool.
+
+    The pool connections are borrowed per transaction and cannot hold a LISTEN,
+    so the worker keeps its own connection for the whole continuous run.
+    """
+    conn = psycopg.connect(resolve_database_url(dsn), autocommit=True)
+    try:
+        conn.execute("LISTEN erp_outbox_pending")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _try_connect_listener(dsn: str) -> psycopg.Connection[Any] | None:
+    try:
+        listener = _connect_listener(dsn)
+    except Exception:
+        logger.exception(
+            "ERP outbox listener unavailable; poll fallback continues "
+            "and reconnect will be retried after the poll interval"
+        )
+        return None
+    logger.info("Listening for ERP outbox notifications channel=%s", NOTIFY_CHANNEL)
+    return listener
+
+
+def _close_listener(listener: psycopg.Connection[Any]) -> None:
+    try:
+        listener.close()
+    except Exception:
+        logger.debug("Failed to close ERP outbox listener", exc_info=True)
+
+
+def _drain_notifications(listener: psycopg.Connection[Any]) -> bool:
+    notified = False
+    for notify in listener.notifies(timeout=0):
+        if notify.channel == NOTIFY_CHANNEL:
+            notified = True
+            logger.info(
+                "Received ERP outbox notification channel=%s payload=%s",
+                notify.channel,
+                notify.payload,
+            )
+    return notified
+
+
+def _wait_for_notification(
+    listener: psycopg.Connection[Any],
+    *,
+    timeout_seconds: float,
+    stop_event: threading.Event,
+) -> bool:
+    """Wait up to `timeout_seconds` for a notification, in slices of at most 1s.
+
+    Returns True when an `erp_outbox_pending` notification was received, False on
+    timeout or when `stop_event` is set. Socket readiness is checked with select
+    so a long poll interval still honours graceful shutdown promptly.
+    """
+    if _drain_notifications(listener):
+        return True
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    while not stop_event.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        ready, _, _ = select.select(
+            [listener], [], [], min(_LISTENER_SELECT_SLICE_SECONDS, remaining)
+        )
+        if not ready:
+            continue
+        if _drain_notifications(listener):
+            return True
+    return False
+
+
 def run_worker(
     *,
     dsn: str,
@@ -144,35 +263,56 @@ def run_worker(
     interval_seconds: float = 5.0,
     batch_size: int = 20,
     max_attempts: int = 5,
+    concurrency: int = 1,
     erp_client: ErpClient | None = None,
+    stop_event: threading.Event | None = None,
 ) -> int:
-    stop_event = threading.Event()
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+    if concurrency < 1:
+        raise ValueError(f"concurrency must be >= 1, got {concurrency}")
+    poll_interval = max(0.1, interval_seconds)
+    active_stop_event = stop_event or threading.Event()
 
     def _handle_stop(signum: int, _frame: FrameType | None) -> None:
         logger.info("Received signal %s; shutting down ERP outbox worker gracefully", signum)
-        stop_event.set()
+        active_stop_event.set()
 
-    signal.signal(signal.SIGINT, _handle_stop)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _handle_stop)
+    prev_sigint: Any = None
+    prev_sigterm: Any = None
+    has_sigterm = hasattr(signal, "SIGTERM")
+    is_main_thread = threading.current_thread() is threading.main_thread()
+    if is_main_thread:
+        prev_sigint = signal.signal(signal.SIGINT, _handle_stop)
+        if has_sigterm:
+            prev_sigterm = signal.signal(signal.SIGTERM, _handle_stop)
 
     db = Database(dsn)
     db.open()
     exit_code = 0
+    listener: psycopg.Connection[Any] | None = None
     try:
         service = ErpIntegrationService(
             repo=PostgresErpOutboxRepository(db),
             erp_client=erp_client or SimulatedErpClient(),
             max_attempts=max_attempts,
         )
-        while not stop_event.is_set():
+        if not once:
+            # Subscribe before the first dispatch so notifications arriving during
+            # that first cycle are not missed; a failed listener only delays
+            # wake-ups to the poll fallback, it never blocks dispatching.
+            listener = _try_connect_listener(dsn)
+        while not active_stop_event.is_set():
             cycle_request_id = f"worker-{uuid.uuid4().hex[:12]}"
+            claimed = 0
             try:
                 result = service.dispatch_pending_batch(
                     limit=batch_size,
                     actor=WORKER_ACTOR,
                     request_id=cycle_request_id,
+                    concurrency=concurrency,
                 )
+                claimed = result.claimed
                 logger.info(
                     "ERP outbox cycle request_id=%s claimed=%d sent=%d failed=%d",
                     cycle_request_id,
@@ -190,9 +330,41 @@ def run_worker(
                     break
             if once:
                 break
-            stop_event.wait(timeout=max(0.1, interval_seconds))
+            if claimed >= batch_size:
+                # A full batch can leave more ready rows behind (e.g. a multi-row
+                # commit whose notifications were drained together, or backlog split
+                # across replicas). Drain immediately before returning to LISTEN.
+                continue
+            if listener is None:
+                listener = _try_connect_listener(dsn)
+                if listener is None:
+                    # Back off for one poll interval, then loop back to dispatch
+                    # (poll fallback) and retry the listener on the next wait.
+                    active_stop_event.wait(timeout=poll_interval)
+                    continue
+            try:
+                _wait_for_notification(
+                    listener,
+                    timeout_seconds=poll_interval,
+                    stop_event=active_stop_event,
+                )
+            except Exception:
+                logger.exception(
+                    "ERP outbox listener failed; will reconnect after the poll "
+                    "interval while poll-fallback dispatching continues"
+                )
+                _close_listener(listener)
+                listener = None
+                active_stop_event.wait(timeout=poll_interval)
+            # Notified or poll timeout: dispatch on the next loop iteration.
     finally:
+        if listener is not None:
+            _close_listener(listener)
         db.close()
+        if is_main_thread:
+            signal.signal(signal.SIGINT, prev_sigint)
+            if has_sigterm:
+                signal.signal(signal.SIGTERM, prev_sigterm)
 
     return exit_code
 
@@ -207,6 +379,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         dsn = resolve_database_url(args.dsn)
         max_attempts = resolve_max_attempts(args.max_attempts)
+        concurrency = resolve_concurrency(args.concurrency)
+        if args.batch_size < 1:
+            raise ValueError(f"Invalid --batch-size={args.batch_size}: must be >= 1")
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
@@ -221,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             interval_seconds=args.interval,
             batch_size=args.batch_size,
             max_attempts=max_attempts,
+            concurrency=concurrency,
             erp_client=client,
         )
     finally:

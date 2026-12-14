@@ -5,3 +5,14 @@ images:
     newTag: local
   - name: finance-ai-lab-portal
     newTag: local
+# Outbox claim/lease/fencing đã an toàn cho nhiều worker (SKIP LOCKED + attempts):
+# chạy 2 replica ở local. Base vẫn replicas: 1. Ngân sách pool mặc định:
+# 1 API + 2 worker ≈ 60/100 connection mặc định của PostgreSQL.
+patches:
+  - target:
+      kind: Deployment
+      name: finance-ai-lab-erp-worker
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
